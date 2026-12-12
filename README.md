@@ -70,4 +70,4 @@ make kit      # build/divgmx_zxvideo.zip — комплект для проши�
 ## Состояние
 
 Фазы Ф0-Ф4г сделаны и работают на плате (подробно — [docs/PLAN.md](docs/PLAN.md)). Возможные дальше: 512x384
-(чересстрочный 512x192), мультиколор 8x1 Pentagon, 384x304, FlashColor, Radastan, noflic для 16C, турбо 7 / 14 МГц.
+(чересстрочный 512x192), мультиколор 8x1 Pentagon, 384x304, FlashColor, Radastan, турбо 7 / 14 МГц.
