@@ -1,0 +1,21 @@
+# DivGMX ZX video
+
+A passive ZX Spectrum video card on the DivGMX board (Cyclone IV EP4CE10E22C8, Quartus II 13.0sp1): it listens to
+the ZX bus (memory writes into video pages, port writes #FE #7FFD #FF #EFF7, keyboard reads of #FE) and shows the
+host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 640 HDMI lines of 32 us).
+
+- Docs in Russian (README.md, docs/PLAN.md = decisions, numbers, phases with checkboxes, docs/ARCHITECTURE.md);
+  code, comments and commit messages in English. Keep the docs in step with every change.
+- Layout as karabas-go projects: `src/` = Quartus project (divgmx_zxvideo.qpf/.qsf/.sdc/.cof, Makefile),
+  `src/rtl/` (Verilog), `src/sim/` (iverilog tests, `run_sim.sh`), `src/tools/`.
+- The card must never drive the bus unless a phase says so: BUF_DIR = 00, BUS_NROMOE = 0, BUS_NIORQGE = 0
+  (1 there blocks the host ROM / ports), BUS_NINT / NWAIT / NBUSRQ = 1. The NMI button on the board pulls the
+  host NMI: not usable as a card key.
+- Host time comes from BUS_CLK (PIN_49) counted in clk_sys (108 MHz), frame position reset by /INT; the renderer
+  works per host T state like the ULA (border effects, multicolour), the HDMI output lags one host line.
+- Build: `cd src && make` (quartus_sh --flow compile + quartus_cpf to .jic); `make sim`. iverilog is in
+  /c/msys64/ucrt64/bin (run_sim.sh adds it to PATH). Simulation of a full frame at 108 MHz is slow in iverilog:
+  use short frames in unit tests.
+- Reference only (do not copy wholesale, VHDL): ../my_divgmx/divgmx_basic (user's fork: SDRAM controller, DDIO,
+  pins), github mvvproject/DivGMX (original, schematic). 16C format as in ../karabas-go-core-zx3d/src/pentagon128.
+- Shared memory: this project's memory folder is linked to ../karabas-go-notes (commit + push there after changes).

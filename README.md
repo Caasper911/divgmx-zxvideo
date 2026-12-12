@@ -1,0 +1,25 @@
+# DivGMX ZX video
+
+Прошивка платы [DivGMX](https://github.com/mvvproject/DivGMX) (Cyclone IV EP4CE10) как видеокарты ZX Spectrum:
+карта стоит на шине ZX-BUS / NemoBus, ничего на шину не выдаёт, только слушает записи в видеопамять и порты и
+выводит экран через HDMI синхронно с INT хоста (720x576, кадр в кадр с Pentagon, бордюрные эффекты и мультиколор
+как на ULA).
+
+Режимы (план): Pentagon 256x192, Timex (экран 1, hicolor, hires 512x192), Pentagon 16C; список пополняется.
+Состояние и план — [docs/PLAN.md](docs/PLAN.md), устройство — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Сборка
+
+Quartus II 13.0sp1 (`quartus_sh` в PATH), из Git Bash:
+
+```sh
+cd src
+make          # output_files/divgmx_zxvideo.sof и .jic
+make prog     # загрузить .sof по JTAG (до выключения питания)
+make flash    # записать .jic во флэш по JTAG
+make sim      # тесты iverilog (msys2 ucrt64)
+```
+
+## Состояние
+
+Ф0 — проверочный битстрим: заставка 720x576 и диагностика шины (число тактов CLK между INT на экране).

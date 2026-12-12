@@ -1,0 +1,124 @@
+# DivGMX ZX video card, board DivGMX rev.A (EP4CE10E22C8). Quartus II 13.0sp1.
+set_global_assignment -name FAMILY "Cyclone IV E"
+set_global_assignment -name DEVICE EP4CE10E22C8
+set_global_assignment -name TOP_LEVEL_ENTITY divgmx_zxvideo
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name STRATIX_DEVICE_IO_STANDARD "3.3-V LVTTL"
+set_global_assignment -name USE_CONFIGURATION_DEVICE OFF
+set_global_assignment -name CYCLONEII_RESERVE_NCEO_AFTER_CONFIGURATION "USE AS REGULAR IO"
+set_global_assignment -name RESERVE_DATA0_AFTER_CONFIGURATION "USE AS REGULAR IO"
+set_global_assignment -name RESERVE_DATA1_AFTER_CONFIGURATION "USE AS REGULAR IO"
+set_global_assignment -name RESERVE_DCLK_AFTER_CONFIGURATION "USE AS REGULAR IO"
+set_global_assignment -name RESERVE_FLASH_NCE_AFTER_CONFIGURATION "USE AS REGULAR IO"
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS_WEAK_PULLUP "AS INPUT TRI-STATED"
+set_global_assignment -name CRC_ERROR_OPEN_DRAIN OFF
+set_global_assignment -name CYCLONEII_OPTIMIZATION_TECHNIQUE SPEED
+set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS ON
+set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
+set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
+set_global_assignment -name VERILOG_MACRO "QUARTUS=1"
+
+set_global_assignment -name VERILOG_FILE rtl/divgmx_zxvideo.v
+set_global_assignment -name VERILOG_FILE rtl/clock/pll.v
+set_global_assignment -name VERILOG_FILE rtl/hdmi/tmds_encoder.v
+set_global_assignment -name VERILOG_FILE rtl/hdmi/dvi_out.v
+set_global_assignment -name VERILOG_FILE rtl/video/video_timing.v
+set_global_assignment -name VERILOG_FILE rtl/video/test_pattern.v
+set_global_assignment -name VERILOG_FILE rtl/bus/zxbus_probe.v
+set_global_assignment -name SDC_FILE divgmx_zxvideo.sdc
+
+# Pins (from divgmx_basic; BUS_CLK and BUS_NBUSACK from the original DivGMX repo, schematic rev.A)
+set_location_assignment PIN_49 -to BUS_CLK
+set_location_assignment PIN_64 -to BUS_NBUSACK
+set_location_assignment PIN_23 -to CLK_50MHZ
+set_location_assignment PIN_8 -to NCSO
+set_location_assignment PIN_144 -to TMDS[7]
+set_location_assignment PIN_143 -to TMDS[6]
+set_location_assignment PIN_133 -to TMDS[5]
+set_location_assignment PIN_132 -to TMDS[4]
+set_location_assignment PIN_129 -to TMDS[3]
+set_location_assignment PIN_128 -to TMDS[2]
+set_location_assignment PIN_113 -to TMDS[1]
+set_location_assignment PIN_112 -to TMDS[0]
+set_location_assignment PIN_91 -to BUF_NRESET
+set_location_assignment PIN_124 -to BUS_A[15]
+set_location_assignment PIN_121 -to BUS_A[14]
+set_location_assignment PIN_125 -to BUS_A[13]
+set_location_assignment PIN_120 -to BUS_A[12]
+set_location_assignment PIN_69 -to BUS_A[11]
+set_location_assignment PIN_73 -to BUS_A[10]
+set_location_assignment PIN_65 -to BUS_A[9]
+set_location_assignment PIN_72 -to BUS_A[8]
+set_location_assignment PIN_55 -to BUS_A[7]
+set_location_assignment PIN_58 -to BUS_A[6]
+set_location_assignment PIN_59 -to BUS_A[5]
+set_location_assignment PIN_60 -to BUS_A[4]
+set_location_assignment PIN_141 -to BUS_A[3]
+set_location_assignment PIN_138 -to BUS_A[2]
+set_location_assignment PIN_126 -to BUS_A[1]
+set_location_assignment PIN_137 -to BUS_A[0]
+set_location_assignment PIN_142 -to BUS_D[7]
+set_location_assignment PIN_10 -to BUS_D[6]
+set_location_assignment PIN_11 -to BUS_D[5]
+set_location_assignment PIN_28 -to BUS_D[4]
+set_location_assignment PIN_32 -to BUS_D[3]
+set_location_assignment PIN_3 -to BUS_D[2]
+set_location_assignment PIN_2 -to BUS_D[1]
+set_location_assignment PIN_1 -to BUS_D[0]
+set_location_assignment PIN_38 -to BUS_NBUSRQ
+set_location_assignment PIN_34 -to BUS_NINT
+set_location_assignment PIN_24 -to BUF_NINT
+set_location_assignment PIN_25 -to BUF_NNMI
+set_location_assignment PIN_51 -to BUS_NIORQ
+set_location_assignment PIN_42 -to BUS_NIORQGE
+set_location_assignment PIN_50 -to BUS_NMREQ
+set_location_assignment PIN_39 -to BUS_NROMOE
+set_location_assignment PIN_83 -to BUS_NWAIT
+set_location_assignment PIN_53 -to BUS_NWR
+set_location_assignment PIN_52 -to BUS_NRD
+set_location_assignment PIN_119 -to BUF_DIR[0]
+set_location_assignment PIN_33 -to BUF_DIR[1]
+set_location_assignment PIN_6 -to ASDO
+set_location_assignment PIN_75 -to SD_NCS
+set_location_assignment PIN_104 -to DRAM_NWE
+set_location_assignment PIN_103 -to DRAM_NRAS
+set_location_assignment PIN_106 -to DRAM_NCAS
+set_location_assignment PIN_54 -to DRAM_DQM
+set_location_assignment PIN_7 -to DRAM_DQ[0]
+set_location_assignment PIN_136 -to DRAM_DQ[1]
+set_location_assignment PIN_135 -to DRAM_DQ[2]
+set_location_assignment PIN_127 -to DRAM_DQ[3]
+set_location_assignment PIN_46 -to DRAM_DQ[4]
+set_location_assignment PIN_44 -to DRAM_DQ[5]
+set_location_assignment PIN_30 -to DRAM_DQ[6]
+set_location_assignment PIN_31 -to DRAM_DQ[7]
+set_location_assignment PIN_43 -to DRAM_CLK
+set_location_assignment PIN_101 -to DRAM_BA[0]
+set_location_assignment PIN_100 -to DRAM_BA[1]
+set_location_assignment PIN_98 -to DRAM_A[0]
+set_location_assignment PIN_86 -to DRAM_A[1]
+set_location_assignment PIN_87 -to DRAM_A[2]
+set_location_assignment PIN_105 -to DRAM_A[3]
+set_location_assignment PIN_76 -to DRAM_A[4]
+set_location_assignment PIN_77 -to DRAM_A[5]
+set_location_assignment PIN_80 -to DRAM_A[6]
+set_location_assignment PIN_84 -to DRAM_A[7]
+set_location_assignment PIN_85 -to DRAM_A[8]
+set_location_assignment PIN_67 -to DRAM_A[9]
+set_location_assignment PIN_99 -to DRAM_A[10]
+set_location_assignment PIN_68 -to DRAM_A[11]
+set_location_assignment PIN_66 -to DRAM_A[12]
+set_location_assignment PIN_12 -to DCLK
+set_location_assignment PIN_13 -to DATA0
+set_location_assignment PIN_71 -to BUS_NRFSH
+set_location_assignment PIN_70 -to BUS_NM1
+set_location_assignment PIN_88 -to SD_NDET
+set_location_assignment PIN_111 -to OUT_R
+set_location_assignment PIN_110 -to OUT_L
+set_location_assignment PIN_90 -to USB_TXD
+set_location_assignment PIN_89 -to USB_IO3
+set_location_assignment PIN_114 -to I2C_SDA
+set_location_assignment PIN_115 -to I2C_SCL
+
+
+set_global_assignment -name LAST_QUARTUS_VERSION "13.0 SP1"
