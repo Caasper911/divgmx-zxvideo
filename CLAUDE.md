@@ -5,7 +5,9 @@ the ZX bus (memory writes into video pages, port writes #FE #7FFD #FF #EFF7, key
 host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 640 HDMI lines of 32 us).
 
 - Docs in Russian (README.md, docs/PLAN.md = decisions, numbers, phases with checkboxes, docs/ARCHITECTURE.md);
-  code, comments and commit messages in English. Keep the docs in step with every change.
+  code, comments and commit messages in English. Keep the docs in step with every change. README.md is the
+  user-facing description (features, OSD keys and items, flashing): update it with every new function (user
+  2026-12-13), not only a status line.
 - Layout as karabas-go projects: `src/` = Quartus project (divgmx_zxvideo.qpf/.qsf/.sdc/.cof, Makefile),
   `src/rtl/` (Verilog), `src/sim/` (iverilog tests, `run_sim.sh`), `src/tools/`.
 - The card must never drive the bus unless a phase says so: BUF_DIR = 00, BUS_NROMOE = 0, BUS_NIORQGE = 0
