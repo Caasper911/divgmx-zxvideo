@@ -8,7 +8,12 @@ EP4CE10E22C8 (10320 LE, 46 M9K = 414 Кбит, 2 PLL), кварц 50 МГц, SDR
 данных; U4: CLK, /MREQ, /IORQ, /RD, /WR, A4..A11, /BUSACK, /M1, /RFSH — `BUF_DIR(0)`). /INT и /NMI шины — только
 вход (74LVC2G34). /INT, /BUSRQ, /WAIT, /RESET на шину — открытый сток (74LVC2G07). /ROMOE, /IORQGE — через
 транзисторы BC846 (1 на выходе FPGA = блокировать ПЗУ / порты хоста). Кнопка NMI (S1) замыкает /NMI шины.
-Схема: `DivGMX/divgmx_board/manuals/divgmx_sch_rev_a.pdf` в https://github.com/mvvproject/DivGMX.
+Схема: [docs/divgmx_sch_rev_a.pdf](divgmx_sch_rev_a.pdf) (копия `DivGMX/divgmx_board/manuals/divgmx_sch_rev_a.pdf` из
+https://github.com/mvvproject/DivGMX). CLK: шина -> R3 27 Ом -> U4 1B1 (74ALVC164245, без гистерезиса; то же
+направление `BUF_DIR(0)`, что у /MREQ, /IORQ, /RD, /WR, /M1, A4..A11) -> пин 49 — отсюда звон на фронтах и фильтр
+в `zx_host`. /INT: шина -> U6B (74LVC2G34, без гистерезиса) -> пин 24; на той же линии U7A (открытый сток, `BUS_NINT`,
+держим 1) и R31 10 кОм на +5 В — подтяжка /INT хоста, пока карта в слоте. D0..D7 — вторая половина U3
+(`BUF_DIR(1)`), её разворачивает только ответ ULA+ на чтение `#FF3B`.
 
 Пины — `src/divgmx_zxvideo.qsf` (из divgmx_basic; `BUS_CLK` PIN_49 и `BUS_NBUSACK` PIN_64 — из оригинального
 репо, в divgmx_basic не были назначены).
