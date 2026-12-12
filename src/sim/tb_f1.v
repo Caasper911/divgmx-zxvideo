@@ -1,9 +1,11 @@
 // Ф1 system test (iverilog): a Pentagon host model on the ZX bus -> zx_core -> captured 720x576 frame.
 // Host: CLK 3.5 MHz + 50 ppm (genlock has to follow), ringing glitches on some CLK rises (as on the board),
 // /INT low for 32 T from T 0 (changes 20 ns after a CLK rise), Z80-like memory / IO write cycles.
-// Frame 0: border 7, the screen in page 5 is filled with a pattern. Frame 1: border 2 from line 50 T 100,
-// border 5 from line 290 T 60. The output frame showing host frame 1 is written to out/f1.ppm and checked:
-// every paper pixel, border colours, positions of the two border changes, genlock errors.
+// Frame 0: border 7, Timex port #FF = +mode=N (0 standard, 1 screen 1, 2 hicolour, 6 hires 512, ink colour 3 in
+// D5..D3 for hires), both halves of page 5 (#4000-#5AFF, #6000-#7AFF) filled with patterns (a model copy kept).
+// Frame 1: border 2 from line 50 T 100, border 5 from line 290 T 60. The output frame showing host frame 1 is
+// written to out/f1_m<N>.ppm and checked: every paper pixel (expected from the model copy, independent of the
+// RTL), border colours, positions of the two border changes, genlock errors. +lock: genlock only, 8 frames.
 `timescale 1ns/1ps
 module tb_f1;
 
@@ -55,22 +57,33 @@ task io_write(input [15:0] a, input [7:0] d);
 	end
 endtask
 
-function [7:0] pix_byte(input integer i); pix_byte = (i % 2) ? 8'hAA : 8'h0F; endfunction
-function [7:0] attr_byte(input integer i);
-	integer c, ink;
+// patterns: offset o of page 5 (0..#3FFF); attribute-like bytes never flash
+integer mode = 0;
+function [7:0] pat(input integer o);
+	integer c, k;
+	reg [2:0] ink;
 	begin
-		c = i % 32; ink = c % 8;
-		attr_byte = {1'b0, (c >= 16) ? 1'b1 : 1'b0, 3'd7 - ink[2:0], ink[2:0]};
+		c = o % 32; k = o / 32;
+		ink = c + k + ((o >= 16'h2000) ? 1 : 0);
+		if (o >= 16'h1800 && o < 16'h1B00 || o >= 16'h3800 && o < 16'h3B00 || o >= 16'h2000 && o < 16'h3800)
+			pat = {1'b0, (c >= 16) ? 1'b1 : 1'b0, 3'd7 - ink, ink};
+		else
+			pat = (c % 2) ? 8'hAA ^ k[7:0] : 8'h0F ^ (k[7:0] << 1);
+		if (o >= 16'h2000 && o < 16'h3800 && mode != 2) pat = 8'hC3 ^ o[7:0];  // screen 1 / hires bitmap
 	end
 endfunction
 
+reg [7:0] m5 [0:16383];
 integer i;
 initial begin
+	if (!$value$plusargs("mode=%d", mode)) mode = 0;
+	for (i = 0; i < 16384; i = i + 1) m5[i] = 8'h00;
 	wait_ft(0, 100);
 	io_write(16'h00FE, 8'd7);
 	io_write(16'h7FFD, 8'h00);
-	for (i = 0; i < 6144; i = i + 1) mem_write(16'h4000 + i, pix_byte(i));
-	for (i = 0; i < 768; i = i + 1) mem_write(16'h5800 + i, attr_byte(i));
+	io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
+	for (i = 0; i < 16'h1B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
+	for (i = 16'h2000; i < 16'h3B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
 	$display("host: screen written by T %0d of frame %0d", tb_t, tb_frame);
 	wait_ft(1, 50 * 224 + 100);
 	io_write(16'h00FE, 8'd2);
@@ -120,33 +133,53 @@ function integer find_x(input integer y, input [23:0] c);
 	end
 endfunction
 
-integer x, y, px, col, ln, bad;
-reg [7:0] pb, ab;
+// expected colour of output paper pixel ox (0..511) on paper line ln, from the model copy
+function [3:0] expect_px(input integer ln, input integer ox);
+	integer col, po, bit;
+	reg [7:0] pb, ab;
+	reg [2:0] hc;
+	begin
+		col = ox / 16;
+		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
+		if (mode == 6) begin
+			hc = 3'd3;
+			pb = (ox % 16 < 8) ? m5[po] : m5[16'h2000 + po];
+			expect_px = pb[7 - ox % 8] ? {1'b1, hc} : {1'b1, ~hc};
+		end else begin
+			bit = 7 - (ox / 2) % 8;
+			case (mode)
+				1: begin pb = m5[16'h2000 + po]; ab = m5[16'h3800 + (ln / 8) * 32 + col]; end
+				2: begin pb = m5[po]; ab = m5[16'h2000 + po]; end
+				default: begin pb = m5[po]; ab = m5[16'h1800 + (ln / 8) * 32 + col]; end
+			endcase
+			expect_px = pb[bit] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
+		end
+	end
+endfunction
+
+integer x, y, ox, ln, bad;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
 	wait (cap == 2);
-	f = $fopen("out/f1.ppm", "w");
+	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" : "out/f1_m6.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
 	for (i = 0; i < 720 * 576; i = i + 1) $fwrite(f, "%0d %0d %0d\n", img[i][23:16], img[i][15:8], img[i][7:0]);
 	$fclose(f);
 
-	// paper: host line 80 + yy -> output rows 2 (48 + yy), +1; pixel px -> x 104 + 2 px, +1
+	// paper: host line 80 + ln -> output rows 2 (48 + ln), +1; output paper x 104 + ox
 	bad = 0;
 	for (ln = 0; ln < 192; ln = ln + 1)
-		for (px = 0; px < 256; px = px + 1) begin
-			col = px / 8;
-			pb = pix_byte(col);
-			ab = attr_byte((ln / 8) * 32 + col);
-			ce = pb[7 - px % 8] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
-			for (y = 0; y < 2; y = y + 1) for (x = 0; x < 2; x = x + 1)
-				if (img[(2 * (48 + ln) + y) * 720 + 104 + 2 * px + x] != zx_rgb(ce)) begin
-					if (bad < 5) $display("paper mismatch: line %0d px %0d got %h want %h", ln, px,
-						img[(2 * (48 + ln) + y) * 720 + 104 + 2 * px + x], zx_rgb(ce));
+		for (ox = 0; ox < 512; ox = ox + 1) begin
+			ce = expect_px(ln, ox);
+			for (y = 0; y < 2; y = y + 1)
+				if (img[(2 * (48 + ln) + y) * 720 + 104 + ox] != zx_rgb(ce)) begin
+					if (bad < 5) $display("paper mismatch: line %0d x %0d got %h want %h", ln, ox,
+						img[(2 * (48 + ln) + y) * 720 + 104 + ox], zx_rgb(ce));
 					bad = bad + 1;
 				end
 		end
 	if (bad) begin errors = errors + 1; $display("FAIL: %0d paper pixels wrong", bad); end
-	else $display("paper: all 256x192 pixels right");
+	else $display("paper (mode %0d): all 512x192 output pixels right", mode);
 
 	// border colours (host line L -> output row 2 (L - 32))
 	if (img[2 * (40 - 32) * 720 + 10] != zx_rgb(4'd7)) begin errors = errors + 1; $display("FAIL: border line 40 not white"); end

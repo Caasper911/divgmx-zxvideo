@@ -2,7 +2,8 @@
 // A write is taken once per /WR low period, FILT samples after /WR and /MREQ (or /IORQ) went low: address and data
 // are long valid by then (Z80 /WR low ~1.5 T = 430 ns at 3.5 MHz, ~100 ns at 14 MHz).
 // Memory writes into pages 5 / 7 go to the video RAM: #4000-#7FFF = page 5, #C000-#FFFF = page #7FFD D2..D0.
-// Ports (Pentagon 128 decoding): #FE (A0 = 0): border D2..D0; #7FFD (A15 = 0, A1 = 0): paging, D5 locks it.
+// Ports (Pentagon 128 decoding): #FE (A0 = 0): border D2..D0; #7FFD (A15 = 0, A1 = 0): paging, D5 locks it;
+// Timex #FF (A7..A0 = #FF): screen mode. #7FFD and #FF are cleared by /RESET.
 module zx_sniff #(
 	parameter FILT = 4
 ) (
@@ -20,7 +21,8 @@ module zx_sniff #(
 	output reg  [7:0]  vram_d = 8'd0,
 	// mode registers
 	output reg  [2:0]  border = 3'd0,
-	output reg  [7:0]  p7ffd = 8'd0
+	output reg  [7:0]  p7ffd = 8'd0,
+	output reg  [7:0]  pff = 8'd0
 );
 
 reg [15:0] a1, a2;
@@ -52,8 +54,10 @@ wire reset = (rst_cnt == 4'd15);
 always @(posedge clk) begin
 	vram_we <= 1'b0;
 	if (!rst_s[1]) begin if (rst_cnt != 4'd15) rst_cnt <= rst_cnt + 4'd1; end else rst_cnt <= 4'd0;
-	if (reset)
+	if (reset) begin
 		p7ffd <= 8'd0;
+		pff <= 8'd0;
+	end
 	else if (strobe) begin
 		if (mreq) begin
 			vram_addr <= {a2[15], a2[13:0]};
@@ -67,6 +71,7 @@ always @(posedge clk) begin
 		end else if (iorq && !m1) begin
 			if (!a2[0]) border <= d2[2:0];
 			if (!a2[15] && !a2[1] && !p7ffd[5]) p7ffd <= d2;
+			if (a2[7:0] == 8'hFF) pff <= d2;
 		end
 	end
 end

@@ -36,10 +36,10 @@ wire vram_we;
 wire [14:0] vram_waddr, vram_raddr;
 wire [7:0] vram_wd, vram_rd;
 wire [2:0] border;
-wire [7:0] p7ffd;
+wire [7:0] p7ffd, pff;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
 	.bus_nwr(bus_nwr), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
-	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .p7ffd(p7ffd));
+	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .p7ffd(p7ffd), .pff(pff));
 
 zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd), .raddr(vram_raddr), .rdata(vram_rd));
 
@@ -47,7 +47,7 @@ wire lb_we;
 wire [10:0] lb_waddr;
 wire [3:0] lb_wd;
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]),
+	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]), .pff(pff),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd));
 
 // genlock event: host line 33, T 0 (line 32 is complete in the line buffer)
