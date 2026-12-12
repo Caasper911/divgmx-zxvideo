@@ -55,6 +55,12 @@
 `quartus_pgm` по USB-Blaster), README.txt, CHECK.txt — что проверить на плате. `flash.bat` пишет .jic во флэш,
 `flash.bat load` загружает .sof до выключения питания. После прошивки .jic настройки меню могут сброситься.
 
+## Тестовые программы
+
+`src/soft/` — программы для хоста (исходники sjasmplus, готовые .tap / .sna; `make kit` кладёт их в `soft\`):
+- [mc8demo](src/soft/mc8demo/README.md) — мультиколор 8x1: чёрточки с цветом на каждой строке, растровые полосы,
+  градиентный текст, анимация.
+
 ## Сборка
 
 Quartus II 13.0sp1 (`quartus_sh` в PATH), из Git Bash:

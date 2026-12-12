@@ -44,6 +44,7 @@ kit: $(OUT)/$(PROJECT).jic
 	rm -rf $(KIT)/* $(KIT).zip
 	mkdir -p $(KIT)
 	cp $(OUT)/$(PROJECT).sof $(OUT)/$(PROJECT).jic $(KIT)/
+	mkdir -p $(KIT)/soft && cp soft/*/*.tap soft/*/*.sna $(KIT)/soft/
 	python tools/crlf.py tools/flash.bat $(KIT)/flash.bat
 	python tools/crlf.py tools/kit_readme.txt $(KIT)/README.txt
 	python tools/crlf.py $(CHECK) $(KIT)/CHECK.txt
