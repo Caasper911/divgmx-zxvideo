@@ -3,7 +3,7 @@
 #   make prog   - load the .sof over JTAG (USB-Blaster)
 #   make flash  - write the .jic into the flash over JTAG
 #   make sim    - iverilog unit tests (sim/run_sim.sh)
-#   make kit    - ../build/divgmx_zxvideo/ + .zip: SVF files + flash.bat (openocd) to flash on another Windows PC
+#   make kit    - ../build/divgmx_zxvideo/ + .zip: .sof / .jic + flash.bat (quartus_pgm) to flash on another Windows PC
 PROJECT = divgmx_zxvideo
 
 ifneq ($(filter MINGW% MSYS%,$(shell uname -s)),)
@@ -26,10 +26,10 @@ $(OUT)/$(PROJECT).jic: $(OUT)/$(PROJECT).sof $(PROJECT).cof
 	quartus_cpf -c $(PROJECT).cof
 
 prog: $(OUT)/$(PROJECT).sof
-	quartus_pgm -m JTAG -o "p;$(OUT)/$(PROJECT).sof"
+	quartus_pgm -c USB-Blaster -m JTAG -o "p;$(OUT)/$(PROJECT).sof"
 
 flash: $(OUT)/$(PROJECT).jic
-	quartus_pgm -m JTAG -o "pvi;$(OUT)/$(PROJECT).jic"
+	quartus_pgm -c USB-Blaster -m JTAG -o "pvi;$(OUT)/$(PROJECT).jic"
 
 sim:
 	sh sim/run_sim.sh
@@ -38,15 +38,11 @@ clean:
 	rm -rf db incremental_db $(OUT) greybox_tmp *.qws
 
 KIT = ../build/divgmx_zxvideo
-SVF_OPT = -c -q 6.0MHz -g 3.3 -n p
 
 kit: $(OUT)/$(PROJECT).jic
 	rm -rf $(KIT) $(KIT).zip
 	mkdir -p $(KIT)
-	quartus_cpf $(SVF_OPT) $(OUT)/$(PROJECT).sof $(KIT)/$(PROJECT)_load.svf
-	quartus_cpf $(SVF_OPT) $(OUT)/$(PROJECT).jic $(KIT)/$(PROJECT)_flash.svf
 	cp $(OUT)/$(PROJECT).sof $(OUT)/$(PROJECT).jic $(KIT)/
-	python tools/crlf.py tools/ocd.cfg $(KIT)/ocd.cfg
 	python tools/crlf.py tools/flash.bat $(KIT)/flash.bat
 	python tools/crlf.py tools/kit_readme.txt $(KIT)/README.txt
 	python tools/crlf.py tools/check_f0.txt $(KIT)/CHECK.txt

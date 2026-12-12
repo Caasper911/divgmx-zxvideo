@@ -18,7 +18,7 @@ make          # output_files/divgmx_zxvideo.sof и .jic
 make prog     # загрузить .sof по JTAG (до выключения питания)
 make flash    # записать .jic во флэш по JTAG
 make sim      # тесты iverilog (msys2 ucrt64)
-make kit      # build/divgmx_zxvideo.zip — комплект для прошивки через openocd на другом ПК
+make kit      # build/divgmx_zxvideo.zip — комплект для прошивки через Quartus Programmer (quartus_pgm) на другом ПК
 ```
 
 ## Состояние
