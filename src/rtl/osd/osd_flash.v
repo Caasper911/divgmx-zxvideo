@@ -1,8 +1,8 @@
 // Settings in the configuration flash (W25Q64, EPCS64 compatible), clk_sys. SPI mode 0 at clk / (2 * DIV);
 // the pins are the AS configuration pins (DCLK, nCSO, ASDO, DATA0), regular I/O after configuration.
-// Record at ADDR (the last 64 KB sector, far above the bitstream): 5A 56 s[7:0] s[15:8] chk,
-// chk = s0 ^ s1 ^ A5. Values out of range count as no record.
-//   load (once, START_MS after power-up): 03 + address, 5 bytes -> ld_done, ld_ok, ld_set
+// Record at ADDR (the last 64 KB sector, far above the bitstream): 5A 56 s[7:0] s[15:8] s[23:16] chk,
+// chk = s0 ^ s1 ^ s2 ^ A5. Values out of range count as no record.
+//   load (once, START_MS after power-up): 03 + address, 6 bytes -> ld_done, ld_ok, ld_set
 //   save (sv_start): 06; D8 + address (64 KB erase); 05 until WIP = 0; 06; 02 + address + 5 bytes; 05 until
 //   WIP = 0; read back and compare -> sv_done, sv_ok (timeout TIMEOUT_MS on any wait: not ok)
 module osd_flash #(
@@ -15,9 +15,9 @@ module osd_flash #(
 	input  wire        clk,
 	output reg         ld_done = 1'b0,
 	output reg         ld_ok = 1'b0,
-	output reg  [15:0] ld_set = 16'd0,
+	output reg  [23:0] ld_set = 24'd0,
 	input  wire        sv_start,
-	input  wire [15:0] sv_set,
+	input  wire [23:0] sv_set,
 	output wire        sv_busy,
 	output reg         sv_done = 1'b0,
 	output reg         sv_ok = 1'b0,
@@ -75,9 +75,9 @@ localparam S_WAIT = 0, S_IDLE = 1, S_LOAD = 2, S_WREN1 = 3, S_ERASE = 4, S_POLL1
 reg [3:0] st = S_WAIT, st_next = S_IDLE;
 reg [3:0] n = 4'd0;              // byte number in the CS frame
 reg [12:0] t_ms = 13'd0;
-reg [7:0] rx0 = 8'd0, rx1 = 8'd0, rx2 = 8'd0, rx3 = 8'd0, rx4 = 8'd0;
+reg [7:0] rx0 = 8'd0, rx1 = 8'd0, rx2 = 8'd0, rx3 = 8'd0, rx4 = 8'd0, rx5 = 8'd0;
 reg saving = 1'b0;
-reg [15:0] sset = 16'd0;
+reg [23:0] sset = 24'd0;
 reg [3:0] gap = 4'd0;
 reg [3:0] last = 4'd0;
 reg [7:0] cmd = 8'd0;
@@ -86,14 +86,14 @@ reg started = 1'b0;
 assign sv_busy = saving;
 
 // the record of the settings being saved
-wire [7:0] w2 = sset[7:0], w3 = sset[15:8];
-wire [7:0] w4 = w2 ^ w3 ^ 8'hA5;
+wire [7:0] w2 = sset[7:0], w3 = sset[15:8], w4 = sset[23:16];
+wire [7:0] w5 = w2 ^ w3 ^ w4 ^ 8'hA5;
 // the record read
-wire [15:0] rset = {rx3, rx2};
+wire [23:0] rset = {rx4, rx3, rx2};
 wire signed [4:0] rh = rset[7:3], rv = rset[12:8];
-wire rec_ok = rx0 == 8'h5A && rx1 == 8'h56 && rx4 == (rx2 ^ rx3 ^ 8'hA5) &&
+wire rec_ok = rx0 == 8'h5A && rx1 == 8'h56 && rx5 == (rx2 ^ rx3 ^ rx4 ^ 8'hA5) && rx4[7:1] == 7'd0 &&
 	rset[1:0] != 2'd3 && rset[14:13] != 2'd3 && rh >= -5'sd8 && rh <= 5'sd8 && rv >= -5'sd8 && rv <= 5'sd8;
-wire same = rx0 == 8'h5A && rx1 == 8'h56 && rx2 == w2 && rx3 == w3 && rx4 == w4;
+wire same = rx0 == 8'h5A && rx1 == 8'h56 && rx2 == w2 && rx3 == w3 && rx4 == w4 && rx5 == w5;
 
 // byte i of a frame: command, address A23..A0, record bytes (the flash ignores MOSI while it sends data)
 function [7:0] fbyte(input [3:0] i);
@@ -106,7 +106,8 @@ function [7:0] fbyte(input [3:0] i);
 		4'd5: fbyte = 8'h56;
 		4'd6: fbyte = w2;
 		4'd7: fbyte = w3;
-		default: fbyte = w4;
+		4'd8: fbyte = w4;
+		default: fbyte = w5;
 	endcase
 endfunction
 
@@ -124,7 +125,7 @@ always @(posedge clk) begin
 	sv_done <= 1'b0;
 	if (ms && t_ms != 13'h1FFF) t_ms <= t_ms + 13'd1;
 	case (st)
-		S_WAIT: if (t_ms == START_MS) frame(S_LOAD, 8'h03, 4'd8, 1'b0);
+		S_WAIT: if (t_ms == START_MS) frame(S_LOAD, 8'h03, 4'd9, 1'b0);
 		S_IDLE: if (sv_start) begin
 			saving <= 1'b1; sset <= sv_set;
 			frame(S_WREN1, 8'h06, 4'd0, 1'b0); st_next <= S_ERASE;
@@ -143,9 +144,9 @@ always @(posedge clk) begin
 					S_ERASE:  begin frame(S_ERASE,  8'hD8, 4'd3, 1'b0); st_next <= S_POLL1; end
 					S_POLL1:  begin frame(S_POLL1,  8'h05, 4'd1, 1'b1); st_next <= S_WREN2; end
 					S_WREN2:  begin frame(S_WREN2,  8'h06, 4'd0, 1'b0); st_next <= S_PROG; end
-					S_PROG:   begin frame(S_PROG,   8'h02, 4'd8, 1'b0); st_next <= S_POLL2; end
+					S_PROG:   begin frame(S_PROG,   8'h02, 4'd9, 1'b0); st_next <= S_POLL2; end
 					S_POLL2:  begin frame(S_POLL2,  8'h05, 4'd1, 1'b1); st_next <= S_VERIFY; end
-					default:  begin frame(S_VERIFY, 8'h03, 4'd8, 1'b0); end
+					default:  begin frame(S_VERIFY, 8'h03, 4'd9, 1'b0); end
 				endcase
 			end
 		end
@@ -156,7 +157,7 @@ always @(posedge clk) begin
 				x_tx <= cmd; x_go <= 1'b1;
 			end else if (x_idle) begin
 				case (n)
-					4'd4: rx0 <= x_sh; 4'd5: rx1 <= x_sh; 4'd6: rx2 <= x_sh; 4'd7: rx3 <= x_sh; 4'd8: rx4 <= x_sh;
+					4'd4: rx0 <= x_sh; 4'd5: rx1 <= x_sh; 4'd6: rx2 <= x_sh; 4'd7: rx3 <= x_sh; 4'd8: rx4 <= x_sh; 4'd9: rx5 <= x_sh;
 					default: ;
 				endcase
 				if (poll && n != 4'd0 && !x_sh[0]) begin  // WIP = 0

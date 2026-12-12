@@ -9,6 +9,8 @@
 // when the OSD setting says Timex) and
 // the palette write (Pentagon 4096 without #FF37: always; data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15,
 // B: D0 D5 A8 A13}, the high bit first); #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET.
+// ULA+ (full decoding): #BF3B register (D7..D6 group: 00 palette, 01 mode; D5..D0 entry), #FF3B data: palette
+// entry write (up_we) / mode D0 = palette on (ulap_on). Writes only: the card does not answer reads of #FF3B.
 // TR-DOS (as the Pentagon): on by an M1 fetch from #3Dxx with ROM 48 (#7FFD D4), off by an M1 fetch from #4000+.
 // Every RAM write (#4000-#FFFF) also goes out as a shadow write {page, offset} for the SDRAM.
 module zx_sniff #(
@@ -38,6 +40,11 @@ module zx_sniff #(
 	// palette write (the entry is the colour on the output, chosen by the renderer)
 	output reg         pal_we = 1'b0,
 	output reg  [11:0] pal_d = 12'd0,
+	// ULA+
+	output reg         up_we = 1'b0,
+	output reg  [5:0]  up_idx = 6'd0,
+	output reg  [7:0]  up_d = 8'd0,
+	output reg         ulap_on = 1'b0,
 	// keyboard reads
 	output reg         kb_we = 1'b0,
 	output reg  [7:0]  kb_rows = 8'hFF,
@@ -99,6 +106,7 @@ always @(posedge clk) begin
 end
 wire fetch = (f_cnt == FILT);
 
+reg [7:0] up_reg = 8'd0;
 reg [3:0] rst_cnt = 4'd0;
 wire reset = (rst_cnt == 4'd15);
 assign host_reset = reset;
@@ -107,12 +115,14 @@ always @(posedge clk) begin
 	vram_we <= 1'b0;
 	sh_we <= 1'b0;
 	pal_we <= 1'b0;
+	up_we <= 1'b0;
 	if (!rst_s[1]) begin if (rst_cnt != 4'd15) rst_cnt <= rst_cnt + 4'd1; end else rst_cnt <= 4'd0;
 	if (reset) begin
 		p7ffd <= 8'd0;
 		pff <= 8'd0;
 		peff7 <= 8'd0;
 		dos <= 1'b0;
+		ulap_on <= 1'b0;
 	end
 	else if (fetch) begin
 		if (a2[15:14] != 2'b00)
@@ -141,6 +151,11 @@ always @(posedge clk) begin
 				pal_d <= ~{d2[1], d2[6], a2[9], a2[14], d2[4], d2[7], a2[12], a2[15], d2[0], d2[5], a2[8], a2[13]};
 			end
 			if (a2 == 16'hEFF7) peff7 <= d2;
+			if (a2 == 16'hBF3B) up_reg <= d2;
+			if (a2 == 16'hFF3B) begin
+				if (up_reg[7:6] == 2'b00) begin up_we <= 1'b1; up_idx <= up_reg[5:0]; up_d <= d2; end
+				if (up_reg == 8'h40) ulap_on <= d2[0];
+			end
 		end
 	end
 end

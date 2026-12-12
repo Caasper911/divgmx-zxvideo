@@ -121,7 +121,8 @@ endtask
 integer mode = 0;
 reg osd = 0;
 reg opt_pal = 0, opt_timex = 0;
-reg [15:0] exp_set;
+reg [23:0] exp_set;
+reg ul = 0;                      // +mode=300: ULA+
 reg gs = 0;                      // +mode=200: gigascreen (noflic)
 reg [7:0] m7 [0:16383];
 reg [11:0] tpal [0:15];         // palette model {R, G, B}
@@ -156,14 +157,16 @@ initial begin
 	if (!$value$plusargs("mode=%d", mode)) mode = 0;
 	if (mode == 100) begin osd = 1; mode = 0; end
 	if (mode == 200) begin gs = 1; mode = 0; end
+	if (mode == 300) begin ul = 1; mode = 0; end
 	opt_timex = (mode == 1 || mode == 2 || mode == 6);
 	opt_pal = !opt_timex;
 	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
-	exp_set = opt_timex ? 16'h0005 : osd ? 16'h2004 : 16'h0004;
+	exp_set = opt_timex ? 24'h000005 : osd ? 24'h002004 : 24'h000004;
 	#1;
 	if (opt_timex || osd) begin
 		u_flash.mem[0] = 8'h5A; u_flash.mem[1] = 8'h56; u_flash.mem[2] = exp_set[7:0];
-		u_flash.mem[3] = exp_set[15:8]; u_flash.mem[4] = exp_set[7:0] ^ exp_set[15:8] ^ 8'hA5;
+		u_flash.mem[3] = exp_set[15:8]; u_flash.mem[4] = exp_set[23:16];
+		u_flash.mem[5] = exp_set[7:0] ^ exp_set[15:8] ^ exp_set[23:16] ^ 8'hA5;
 	end
 	for (i = 0; i < 16; i = i + 1)
 		tpal[i] = {i[1] ? (i[3] ? 4'd15 : 4'd10) : 4'd0, i[2] ? (i[3] ? 4'd15 : 4'd10) : 4'd0,
@@ -200,6 +203,7 @@ initial begin
 	else $display("settings loaded: %h", u_core.set);
 	if (osd) osd_run;
 	if (gs) gs_run;
+	if (ul) ul_run;
 	if (opt_pal) begin
 		wait_ft(CAP, 50 * 224 + 20);
 		io_write(16'h00FE, 8'd2);
@@ -303,8 +307,8 @@ always @(posedge clk_sys) if (u_core.dos) dos_seen = 1;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
 	#1;
-	if (osd || gs) cap_frame = 9999;
-	wait (!osd && !gs && cap == 2);
+	if (osd || gs || ul) cap_frame = 9999;
+	wait (!osd && !gs && !ul && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
 		mode == 6 ? "out/f1_m6.ppm" : "out/f1_m16.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
@@ -361,13 +365,13 @@ end
 reg [7:0] ofont [0:767];
 reg [7:0] otext [0:383];
 initial begin $readmemh("osd_font.hex", ofont); $readmemh("osd_text.hex", otext); end
-reg [63:0] tval [2:9];
+reg [63:0] tval [1:9];
 function [7:0] ochar(input integer row, input integer col);
 	reg [63:0] t;
 	begin
 		ochar = otext[row * 32 + col];
 		t = 64'h2020202020202020;
-		if (row >= 2 && row <= 9 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
+		if (row >= 1 && row <= 9 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
 		if (row == 10 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
 		if (row == 10 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
 	end
@@ -394,27 +398,27 @@ task osd_run;
 		// open
 		tkb = K_CS | K_SS | K_M; scan_ms(12.0); tkb = 0; scan_ms(0.5);
 		if (u_core.osd_on !== 1'b1) osd_fail("menu did not open");
-		press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
+		press(K_6); press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
 		press(K_6); press(K_8);                            // shift Y +1
 		press(K_6); press(K_8);                            // scanlines 25 % -> 50 %
 		press(K_6); press(K_ENT);                          // save
 		while (u_core.sv_st == 2'd1) scan_ms(0.5);
-		$display("osd: sel %0d, settings %h, save state %0d; flash %h %h %h %h %h, %0d erases, %0d programs, %0d errors",
+		$display("osd: sel %0d, settings %h, save state %0d; flash %h %h %h %h %h %h, %0d erases, %0d programs, %0d errors",
 			u_core.sel, u_core.set, u_core.sv_st, u_flash.mem[0], u_flash.mem[1], u_flash.mem[2], u_flash.mem[3],
-			u_flash.mem[4], u_flash.erases, u_flash.programs, u_flash.errors);
-		if (u_core.sel !== 3'd6) osd_fail("item not Save");
-		if (u_core.set !== 16'h4114) osd_fail("settings not 4114");
+			u_flash.mem[4], u_flash.mem[5], u_flash.erases, u_flash.programs, u_flash.errors);
+		if (u_core.sel !== 4'd7) osd_fail("item not Save");
+		if (u_core.set !== 24'h004114) osd_fail("settings not 4114");
 		if (u_core.sv_st !== 2'd2) osd_fail("save not ok");
 		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h56 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
-			u_flash.mem[4] !== 8'hF0) osd_fail("flash record");
+			u_flash.mem[4] !== 8'h00 || u_flash.mem[5] !== 8'hF0) osd_fail("flash record");
 		if (u_flash.errors != 0 || u_flash.erases != 1 || u_flash.programs != 1) osd_fail("flash protocol");
 
 		// frame A: the menu
 		cap_frame = tb_frame + 2;
 		wait (cap == 2);
 		save_ppm("out/f1_m100a.ppm");
-		tval[2] = "Palette "; tval[3] = "On      "; tval[4] = "Auto    "; tval[5] = "+2      "; tval[6] = "+1      ";
-		tval[7] = "50%     "; tval[8] = "Saved   "; tval[9] = "        ";
+		tval[1] = "Palette "; tval[2] = "On      "; tval[3] = "Auto    "; tval[4] = "On      "; tval[5] = "+2      ";
+		tval[6] = "+1      "; tval[7] = "50%     "; tval[8] = "Saved   "; tval[9] = "        ";
 		bad = 0; nchk = 0;
 		for (row = 0; row < 12; row = row + 1)
 			for (col = 0; col < 32; col = col + 1) begin
@@ -529,6 +533,67 @@ task gs_run;
 				end
 			end
 		if (bad) osd_fail("noflic paper"); else $display("gigascreen: all paper points are the mean of the two screens");
+		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
+		$finish;
+	end
+endtask
+
+// ---------------------------------------------------------------- +mode=300: ULA+
+// Mode 0 screen, attributes of every second character row get FLASH (CLUT 2 / 3, no blinking with ULA+); the
+// host writes the 64 entries (#BF3B entry, #FF3B G3R3B2) and turns ULA+ on (#BF3B = #40, #FF3B = 1). Every paper
+// point and the border (entry 8 + 7) are checked against the ULA+ model.
+reg [7:0] upal [0:63];
+function [23:0] ul_rgb(input [5:0] e);
+	reg [7:0] p;
+	reg [2:0] b3;
+	reg [3:0] r4, g4, b4;
+	begin
+		p = upal[e];
+		b3 = {p[1:0], p[1] | p[0]};
+		r4 = {p[4:2], p[4]}; g4 = {p[7:5], p[7]}; b4 = {b3, b3[2]};
+		ul_rgb = {r4, r4, g4, g4, b4, b4};
+	end
+endfunction
+function [5:0] ul_px(input integer ln, input integer ox);
+	integer col, po, bt;
+	reg [7:0] pb, ab;
+	begin
+		col = ox / 16;
+		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
+		pb = m5[po]; ab = m5[16'h1800 + (ln / 8) * 32 + col];
+		bt = 7 - (ox / 2) % 8;
+		ul_px = pb[bt] ? {ab[7:6], 1'b0, ab[2:0]} : {ab[7:6], 1'b1, ab[5:3]};
+	end
+endfunction
+task ul_run;
+	begin
+		for (i = 16'h1800; i < 16'h1B00; i = i + 1)
+			if ((i >> 5) & 1) begin m5[i] = m5[i] | 8'h80; mem_write(16'h4000 + i, m5[i]); end
+		for (i = 0; i < 64; i = i + 1) begin
+			upal[i] = i * 37 + 11;
+			io_write(16'hBF3B, i); io_write(16'hFF3B, upal[i]);
+		end
+		io_write(16'hBF3B, 8'h40); io_write(16'hFF3B, 8'h01);
+		$display("ula+: palette written, on by frame %0d", tb_frame);
+		cap = 0; cap_frame = tb_frame + 2;
+		wait (cap == 2);
+		save_ppm("out/f1_m300.ppm");
+		if (!u_core.ulap) osd_fail("ULA+ not on");
+		bad = 0;
+		for (ln = 0; ln < 192; ln = ln + 1)
+			for (ox = 0; ox < 512; ox = ox + 1) begin
+				want = ul_rgb(ul_px(ln, ox));
+				for (y = 0; y < 2; y = y + 1) begin
+					got = img[(2 * (48 + ln) + y) * 720 + 104 + ox];
+					if (got !== want) begin
+						if (bad < 5) $display("ula+ mismatch: line %0d x %0d got %h want %h", ln, ox, got, want);
+						bad = bad + 1;
+					end
+				end
+			end
+		got = img[2 * (40 - 32) * 720 + 10];
+		if (got !== ul_rgb(6'd15)) begin bad = bad + 1; $display("ula+ border: got %h want %h", got, ul_rgb(6'd15)); end
+		if (bad) osd_fail("ULA+ picture"); else $display("ula+: all paper points and the border right");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end

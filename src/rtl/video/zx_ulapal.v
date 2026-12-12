@@ -1,0 +1,31 @@
+// ULA+ palette: 64 entries of G3 R3 B2 (clk_sys). Write by entry number; two combinational reads (noflic) give
+// 12-bit {R, G, B} levels 0..15: a 3-bit level x -> {x, x[2]}; blue B1 B0 -> 3 bits {B1, B0, B1 | B0} (as the
+// spec), then the same. All entries black at power-up (programs write the palette before turning it on).
+module zx_ulapal (
+	input  wire        clk,
+	input  wire        we,
+	input  wire [5:0]  widx,
+	input  wire [7:0]  wd,
+	input  wire [5:0]  ridx,
+	output wire [11:0] rgb,
+	input  wire [5:0]  ridx2,
+	output wire [11:0] rgb2
+);
+
+reg [7:0] pal [0:63];
+integer i;
+initial for (i = 0; i < 64; i = i + 1) pal[i] = 8'd0;
+always @(posedge clk) if (we) pal[widx] <= wd;
+
+function [11:0] lv(input [7:0] p);
+	reg [2:0] b3;
+	begin
+		b3 = {p[1:0], p[1] | p[0]};
+		lv = {p[4:2], p[4], p[7:5], p[7], b3, b3[2]};
+	end
+endfunction
+
+assign rgb = lv(pal[ridx]);
+assign rgb2 = lv(pal[ridx2]);
+
+endmodule

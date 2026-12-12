@@ -17,8 +17,10 @@
 // Noflic (gigascreen): #7FFD D3 sampled at every frame start; changed in NF_ON frames in a row -> on, NF_OFF frames
 // without a change -> off (nofl_en = 0: never). While on, a group of the BRAM modes (not 16 colours) is fetched from
 // both screens (page 5 and page 7) and every point gets two indices; zx_core shows the mean of the two colours.
-// Line buffer entry: two palette indices {bright, G, R, B} {screen 5 / the screen, screen 7 / the same} (looked up
-// in zx_core), address {line[0], x}.
+// ULA+ (ulap): FLASH and BRIGHT of an attribute pick the CLUT (no blinking): ink = CLUT * 16 + INK, paper =
+// CLUT * 16 + 8 + PAPER; hires: ink 24 + #FF D5..D3, paper and border 24 + their inverse; border 8 + colour.
+// Line buffer entry: two 6-bit colour entries {screen 5 / the screen, screen 7 / the same} (zx_core looks them up:
+// ULA+ palette, or the Pentagon palette by the low 4 bits {bright, G, R, B}), address {line[0], x}.
 module zx_render #(
 	parameter PAPER_V = 80,
 	parameter PAPER_H = 68,
@@ -35,6 +37,7 @@ module zx_render #(
 	input  wire        scr,          // #7FFD D3: screen in page 7
 	input  wire [7:0]  pff,          // Timex port #FF
 	input  wire        m16,          // #EFF7 D0
+	input  wire        ulap,         // ULA+ palette on
 	input  wire        nofl_en,      // OSD Noflic Auto
 	output wire        nofl_on,      // noflic now
 	output reg         sd_rd = 1'b0,
@@ -46,7 +49,7 @@ module zx_render #(
 	input  wire [7:0]  vram_rdata,
 	output reg         lb_we = 1'b0,
 	output reg  [10:0] lb_addr = 11'd0,
-	output reg  [7:0]  lb_data = 8'd0,
+	output reg  [11:0] lb_data = 12'd0,
 	output reg  [3:0]  idx_out = 4'd0     // colour on the output now (first point of this T state): palette writes
 );
 
@@ -174,30 +177,40 @@ wire [2:0] ghc = grp ? nxt_hc : cur_hc;
 
 // lo-res: 2 pixels of byte A at bit 2 * ph[1:0], colours from attribute B
 wire [2:0] bi = {ph[1:0], 1'b0};
-wire lp0 = ga[3'd7 - bi] ^ (gb[7] & flash);
-wire lp1 = ga[3'd6 - bi] ^ (gb[7] & flash);
-wire [3:0] ink = {gb[6], gb[2:0]};
-wire [3:0] pap = {gb[6], gb[5:3]};
-wire lq0 = ga2[3'd7 - bi] ^ (gb2[7] & flash);       // the second screen (noflic)
-wire lq1 = ga2[3'd6 - bi] ^ (gb2[7] & flash);
-wire [3:0] ink2 = {gb2[6], gb2[2:0]};
-wire [3:0] pap2 = {gb2[6], gb2[5:3]};
+wire fl = flash && !ulap;
+wire lp0 = ga[3'd7 - bi] ^ (gb[7] & fl);
+wire lp1 = ga[3'd6 - bi] ^ (gb[7] & fl);
+function [5:0] inkc(input [7:0] at);                // colour entries of an attribute
+	inkc = ulap ? {at[7:6], 1'b0, at[2:0]} : {2'b00, at[6], at[2:0]};
+endfunction
+function [5:0] papc(input [7:0] at);
+	papc = ulap ? {at[7:6], 1'b1, at[5:3]} : {2'b00, at[6], at[5:3]};
+endfunction
+wire [5:0] ink = inkc(gb);
+wire [5:0] pap = papc(gb);
+wire lq0 = ga2[3'd7 - bi] ^ (gb2[7] & fl);          // the second screen (noflic)
+wire lq1 = ga2[3'd6 - bi] ^ (gb2[7] & fl);
+wire [5:0] ink2 = inkc(gb2);
+wire [5:0] pap2 = papc(gb2);
 // hires: 4 pixels, T states 0, 1 from A, 2, 3 from B
 wire [7:0] hb = ph[1] ? gb : ga;
 wire [3:0] hn = ph[0] ? hb[3:0] : hb[7:4];
 wire [7:0] hb2 = ph[1] ? gb2 : ga2;
 wire [3:0] hn2 = ph[0] ? hb2[3:0] : hb2[7:4];
-wire [3:0] hink = {1'b1, ghc};
-wire [3:0] hpap = {1'b1, ~ghc};
+wire [5:0] hink = ulap ? {3'b011, ghc} : {3'b001, ghc};
+wire [5:0] hpap = ulap ? {3'b011, ~ghc} : {3'b001, ~ghc};
 // 16 colours: byte of this T state, two points
 wire [7:0] cb = (ph[1:0] == 2'd0) ? gc : (ph[1:0] == 2'd1) ? ga : (ph[1:0] == 2'd2) ? gd : gb;
-wire [3:0] c16l = {cb[6], cb[2:0]};
-wire [3:0] c16r = {cb[7], cb[5:3]};
+wire [5:0] c16l = {2'b00, cb[6], cb[2:0]};
+wire [5:0] c16r = {2'b00, cb[7], cb[5:3]};
+// border: ULA+ = paper of CLUT 0 (hires: the hires paper), else the port colour (bright with #F6)
+wire [5:0] bord = !ulap ? {2'b00, border_bri, border} : (mode_now == M_HIRES) ? {3'b011, ~pff[5:3]} :
+	{3'b001, border};
 
 wire [8:0] hx = hpos - VIS_H0;
 wire [9:0] x0 = {hx[7:0], 2'b00};
 
-reg [15:0] cq_n, cq2_n;          // the 4 colours of this T state (screen 5 / the screen, screen 7 / the same)
+reg [23:0] cq_n, cq2_n;          // the 4 colours of this T state (screen 5 / the screen, screen 7 / the same)
 always @* begin
 	if (paper && gm == M_16C)
 		cq2_n = {c16l, c16l, c16r, c16r};
@@ -206,7 +219,7 @@ always @* begin
 	else if (paper)
 		cq2_n = {lq0 ? ink2 : pap2, lq0 ? ink2 : pap2, lq1 ? ink2 : pap2, lq1 ? ink2 : pap2};
 	else
-		cq2_n = {4{border_bri, border}};
+		cq2_n = {4{bord}};
 end
 always @* begin
 	if (paper && gm == M_16C)
@@ -216,11 +229,11 @@ always @* begin
 	else if (paper)
 		cq_n = {lp0 ? ink : pap, lp0 ? ink : pap, lp1 ? ink : pap, lp1 ? ink : pap};
 	else
-		cq_n = {4{border_bri, border}};
+		cq_n = {4{bord}};
 end
 
 reg [2:0] wcnt = 3'd0;
-reg [15:0] cq = 16'd0, cq2 = 16'd0;   // 4 colours, first in [15:12]
+reg [23:0] cq = 24'd0, cq2 = 24'd0;   // 4 colours, first in [23:18]
 reg [9:0] xb = 10'd0;
 reg lpar = 1'b0;
 
@@ -232,7 +245,7 @@ always @(posedge clk) begin
 			cur_a2 <= nxt_a2; cur_b2 <= nxt_b2;
 			if (nxt_m == M_16C && sd_busy) sd_late <= sd_late + 16'd1;
 		end
-		idx_out <= cq_n[15:12];
+		idx_out <= cq_n[21:18];
 		if (vis) begin
 			cq <= cq_n;
 			cq2 <= cq2_n;
@@ -244,9 +257,9 @@ always @(posedge clk) begin
 		wcnt <= wcnt - 3'd1;
 		lb_we <= 1'b1;
 		lb_addr <= {lpar, xb + (3'd4 - wcnt)};
-		lb_data <= {cq[15:12], cq2[15:12]};
-		cq <= {cq[11:0], 4'd0};
-		cq2 <= {cq2[11:0], 4'd0};
+		lb_data <= {cq[23:18], cq2[23:18]};
+		cq <= {cq[17:0], 6'd0};
+		cq2 <= {cq2[17:0], 6'd0};
 	end
 end
 

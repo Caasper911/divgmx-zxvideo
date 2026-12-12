@@ -8,10 +8,10 @@ SRC = os.path.dirname(HERE)
 
 ROWS = [
     " DivGMX ZX video          setup ",
-    "",
     "  Port #FF",
     "  16 colours",
     "  Noflic",
+    "  ULA+",
     "  Shift X",
     "  Shift Y",
     "  Scanlines",

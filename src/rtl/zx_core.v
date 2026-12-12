@@ -59,20 +59,24 @@ wire sh_we;
 wire [16:0] sh_addr;
 wire dos, host_reset, pal_we;
 wire [11:0] pal_d;
+wire up_we, ulap_on;
+wire [5:0] up_idx;
+wire [7:0] up_d;
 wire kb_we;
 wire [7:0] kb_rows;
 wire [4:0] kb_d;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
 	.bus_nwr(bus_nwr), .bus_nrd(bus_nrd), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
 	.kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
+	.up_we(up_we), .up_idx(up_idx), .up_d(up_d), .ulap_on(ulap_on),
 	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .border_bri(border_bri), .p7ffd(p7ffd), .pff(pff),
 	.peff7(peff7), .dos(dos), .host_reset(host_reset), .pal_we(pal_we), .pal_d(pal_d),
 	.sh_we(sh_we), .sh_addr(sh_addr));
 
 // OSD menu and the settings
 wire osd_on, ld_done, ld_ok, sv_start, sv_busy, sv_done, sv_ok;
-wire [2:0] sel;
-wire [15:0] set, ld_set;
+wire [3:0] sel;
+wire [23:0] set, ld_set;
 wire [1:0] sv_st;
 osd_menu #(.MS(MS)) u_menu (.clk(clk_sys), .kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
 	.ld_done(ld_done), .ld_ok(ld_ok), .ld_set(ld_set), .sv_start(sv_start), .sv_busy(sv_busy), .sv_done(sv_done),
@@ -84,10 +88,11 @@ wire opt_pal = (set[1:0] == 2'd0);
 wire opt_timex = (set[1:0] == 2'd1);
 wire opt_m16 = set[2];
 wire opt_nofl = !set[15];
+wire ulap = ulap_on && !set[16];         // ULA+ palette in use
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row
-wire [2:0] mode = (opt_m16 && peff7[0]) ? 3'd4 : nofl_on ? 3'd5 : !opt_timex ? 3'd0 : pff[2] ? 3'd3 : pff[1] ? 3'd2 :
+wire [2:0] mode = (opt_m16 && peff7[0]) ? 3'd4 : nofl_on ? 3'd5 : ulap ? 3'd6 : !opt_timex ? 3'd0 : pff[2] ? 3'd3 : pff[1] ? 3'd2 :
 	pff[0] ? 3'd1 : 3'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
@@ -107,20 +112,23 @@ zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd)
 
 wire lb_we;
 wire [10:0] lb_waddr;
-wire [7:0] lb_wd;
+wire [11:0] lb_wd;
 wire [3:0] idx_out;
-wire [11:0] lb_c1, lb_c2;
+wire [11:0] pc1, pc2, uc1, uc2;
+wire [11:0] lb_c1 = ulap ? uc1 : pc1, lb_c2 = ulap ? uc2 : pc2;
 // the two colours of a point summed per channel (equal without noflic): levels 0..30
 wire [14:0] lb_rgb = {{1'b0, lb_c1[11:8]} + {1'b0, lb_c2[11:8]}, {1'b0, lb_c1[7:4]} + {1'b0, lb_c2[7:4]},
 	{1'b0, lb_c1[3:0]} + {1'b0, lb_c2[3:0]}};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
 	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
 // palette: looked up as the renderer writes the line buffer (a change shows from that host T state on)
 zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
-	.ridx(lb_wd[7:4]), .rgb(lb_c1), .ridx2(lb_wd[3:0]), .rgb2(lb_c2));
+	.ridx(lb_wd[9:6]), .rgb(pc1), .ridx2(lb_wd[3:0]), .rgb2(pc2));
+zx_ulapal u_ulapal (.clk(clk_sys), .we(up_we), .widx(up_idx), .wd(up_d),
+	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2));
 
 // genlock event: host line 33 + shift Y, T 0 (line 32 + shift Y is complete in the line buffer)
 wire [8:0] ev_line = 9'd33 + {{4{vsh[4]}}, vsh};
@@ -147,14 +155,14 @@ assign dbg_v = v;
 assign dbg_locked = host;
 
 // OSD state into clk_pix (changes rarely: a bit skew lasts one clock)
-reg [24:0] osd_s1 = 25'd0, osd_s2 = 25'd0;
+reg [33:0] osd_s1 = 34'd0, osd_s2 = 34'd0;
 always @(posedge clk_pix) begin
 	osd_s1 <= {osd_on, sel, set, sv_st, mode};
 	osd_s2 <= osd_s1;
 end
-wire p_on = osd_s2[24];
-wire [2:0] p_sel = osd_s2[23:21];
-wire [15:0] p_set = osd_s2[20:5];
+wire p_on = osd_s2[33];
+wire [3:0] p_sel = osd_s2[32:29];
+wire [23:0] p_set = osd_s2[28:5];
 wire [1:0] p_sv = osd_s2[4:3];
 wire [2:0] p_mode = osd_s2[2:0];
 wire signed [4:0] p_hsh = p_set[7:3], p_vsh = p_set[12:8];

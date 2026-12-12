@@ -68,6 +68,8 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
 - Без захвата (нет INT) — заставка Ф0, 625 строк.
 - Noflic (Ф4б): `zx_render` следит за `#7FFD` D3 по кадрам; при частой смене читает группу из обоих экранов, на
   точку два индекса -> два чтения палитры -> сумма уровней (15 бит) в `line_buf`, вывод x 8,5.
+- ULA+ (Ф4в): `zx_sniff` ловит `#BF3B` / `#FF3B` -> `zx_ulapal` (64 x 8); рисовальщик выдаёт 6-битный элемент
+  на точку, `zx_core` берёт цвет из палитры ULA+ (если включена программой и в ОСД) или Pentagon по младшим 4 битам.
 - ОСД (Ф4): `zx_sniff` -> чтения клавиатуры {A15..A8, D4..D0} -> `osd_menu` (clk_sys: матрица, события, пункты,
   настройки `set[14:0]`) <-> `osd_flash` (SPI по пинам AS в топе: чтение при старте, Save). Настройки
   управляют `opt_pal` / `opt_timex` / 16C, событием genlock (Shift Y); в clk_pix через двойной регистр —
@@ -89,6 +91,7 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
 | `src/rtl/bus/zx_host.v`, `zx_sniff.v` | время хоста; перехват шины, порты |
 | `src/rtl/video/zx_vram.v`, `zx_render.v`, `line_buf.v` | видеопамять, рисовальщик, строковый буфер |
 | `src/rtl/video/zx_palette.v` | палитра 16 x 12 бит |
+| `src/rtl/video/zx_ulapal.v` | палитра ULA+ 64 x 8 бит |
 | `src/rtl/osd/osd_menu.v`, `osd_flash.v`, `osd_draw.v`, `osd_rom.v` | ОСД: меню, флэш, окно, ПЗУ (генерирует `src/tools/mkosd.py`) |
 | `src/rtl/sdram/sdram_ctrl.v`, `sdram_port.v` | SDRAM: контроллер 54 МГц, порт clk_sys |
 | `src/rtl/bus/zxbus_probe.v` | диагностика шины Ф0б (только тесты) |
