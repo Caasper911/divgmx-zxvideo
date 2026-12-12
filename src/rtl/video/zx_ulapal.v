@@ -9,7 +9,9 @@ module zx_ulapal (
 	input  wire [5:0]  ridx,
 	output wire [11:0] rgb,
 	input  wire [5:0]  ridx2,
-	output wire [11:0] rgb2
+	output wire [11:0] rgb2,
+	input  wire [5:0]  ridx3,        // the raw entry (read back by the host through #FF3B)
+	output wire [7:0]  q3
 );
 
 reg [7:0] pal [0:63];
@@ -27,5 +29,6 @@ endfunction
 
 assign rgb = lv(pal[ridx]);
 assign rgb2 = lv(pal[ridx2]);
+assign q3 = pal[ridx3];
 
 endmodule

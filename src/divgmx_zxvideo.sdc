@@ -10,7 +10,7 @@ set_false_path -from [get_ports {BUS_* BUF_*}]
 set_false_path -to [get_registers {*u_core|sync_s[0] *u_core|lock_s[0]}]
 
 # outputs that never toggle (passive bus levels, idle flash / SD / audio)
-set_false_path -to [get_ports {BUF_DIR[*] BUS_N* NCSO ASDO DCLK SD_NCS OUT_L OUT_R I2C_*}]
+set_false_path -to [get_ports {BUF_DIR[*] BUS_N* BUS_D[*] NCSO ASDO DCLK SD_NCS OUT_L OUT_R I2C_*}]
 
 # SDRAM at 54 MHz: DRAM_CLK = clk_sdr through DDIO; commands / data out on the falling edge, read data in on a
 # rising edge (MT48LC32M8A2-75, CL2: tAC 6 ns, tOH 2.7 ns, tIS 1.5 ns, tIH 0.8 ns)

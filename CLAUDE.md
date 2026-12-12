@@ -9,7 +9,9 @@ host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 
 - Layout as karabas-go projects: `src/` = Quartus project (divgmx_zxvideo.qpf/.qsf/.sdc/.cof, Makefile),
   `src/rtl/` (Verilog), `src/sim/` (iverilog tests, `run_sim.sh`), `src/tools/`.
 - The card must never drive the bus unless a phase says so: BUF_DIR = 00, BUS_NROMOE = 0, BUS_NIORQGE = 0
-  (1 there blocks the host ROM / ports), BUS_NINT / NWAIT / NBUSRQ = 1. The NMI button on the board pulls the
+  (1 there blocks the host ROM / ports), BUS_NINT / NWAIT / NBUSRQ = 1. The one exception (Ô4â, user 2026-12-12):
+  an IN of the ULA+ data port #FF3B with ULA+ on in the OSD gets the byte (BUS_D, BUF_DIR(1) = 1,
+  BUS_NIORQGE = 1, as divgmx_basic); MegaBuzz and its cards do not answer #FF3B (checked). The NMI button on the board pulls the
   host NMI: not usable as a card key.
 - Host time comes from BUS_CLK (PIN_49) counted in clk_sys (108 MHz), frame position reset by /INT; the renderer
   works per host T state like the ULA (border effects, multicolour), the HDMI output lags one host line.

@@ -565,6 +565,22 @@ function [5:0] ul_px(input integer ln, input integer ox);
 		ul_px = pb[bt] ? {ab[7:6], 1'b0, ab[2:0]} : {ab[7:6], 1'b1, ab[5:3]};
 	end
 endfunction
+// IN of #FF3B: the card must drive the byte (ul_oe, ul_dout) in the middle of the cycle
+task ul_read(input [7:0] want8);
+	begin
+		tick; A = 16'hFF3B;
+		tick; niorq = 0; nrd = 0;
+		tick; tick;
+		if (u_core.ul_oe !== 1'b1 || u_core.ul_dout !== want8) begin
+			errors = errors + 1; $display("FAIL: ULA+ read: oe %b, byte %h, want %h", u_core.ul_oe, u_core.ul_dout, want8);
+		end else $display("ula+: read #FF3B = %h", u_core.ul_dout);
+		@(negedge bus_clk); niorq = 1; nrd = 1;
+		#100;
+		if (u_core.ul_oe !== 1'b0) begin errors = errors + 1; $display("FAIL: ULA+ read: oe stays on"); end
+	end
+endtask
+reg ul_bad_oe = 0;
+always @(posedge clk_sys) if (u_core.ul_oe && A != 16'hFF3B) ul_bad_oe = 1;
 task ul_run;
 	begin
 		for (i = 16'h1800; i < 16'h1B00; i = i + 1)
@@ -573,7 +589,11 @@ task ul_run;
 			upal[i] = i * 37 + 11;
 			io_write(16'hBF3B, i); io_write(16'hFF3B, upal[i]);
 		end
+		io_write(16'hBF3B, 8'h05); ul_read(upal[5]);
+		io_write(16'hBF3B, 8'h3F); ul_read(upal[63]);
 		io_write(16'hBF3B, 8'h40); io_write(16'hFF3B, 8'h01);
+		ul_read(8'h01);
+		if (ul_bad_oe) osd_fail("ULA+ answer on another port");
 		$display("ula+: palette written, on by frame %0d", tb_frame);
 		cap = 0; cap_frame = tb_frame + 2;
 		wait (cap == 2);

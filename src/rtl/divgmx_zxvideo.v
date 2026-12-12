@@ -1,6 +1,6 @@
 // DivGMX ZX video card: top level, board DivGMX rev.A (EP4CE10E22C8).
-// The card is passive on the ZX bus: it only listens (all buffers towards the FPGA, open-drain outputs released,
-// ROM / IORQGE transistors off). Pentagon / Timex / 16-colour screen + border, HDMI 720x576 locked to the host
+// The card listens on the ZX bus (buffers towards the FPGA, open-drain outputs released, ROM transistor off);
+// the only output: the answer to an IN of the ULA+ data port #FF3B (with ULA+ on in the OSD). Pentagon / Timex / 16-colour screen + border, HDMI 720x576 locked to the host
 // frame; SDRAM = shadow of the host RAM.
 module divgmx_zxvideo (
 	input  wire        CLK_50MHZ,
@@ -37,7 +37,7 @@ module divgmx_zxvideo (
 	input  wire        BUF_NRESET,
 	output wire [1:0]  BUF_DIR,
 	input  wire        BUS_CLK,
-	input  wire [7:0]  BUS_D,
+	inout  wire [7:0]  BUS_D,
 	input  wire [15:0] BUS_A,
 	input  wire        BUS_NMREQ,
 	input  wire        BUS_NIORQ,
@@ -54,12 +54,17 @@ module divgmx_zxvideo (
 );
 
 // ---------------------------------------------------------------- passive bus, idle peripherals
-assign BUF_DIR     = 2'b00;   // 0 = data towards the FPGA (both 74ALVC164245)
+// the card drives the bus only to answer the ULA+ data port read (#FF3B, ULA+ on in the OSD): data buffer
+// towards the bus, /IORQGE blocks host ports for that cycle (as divgmx_basic does for its ports)
+wire ul_oe;
+wire [7:0] ul_dout;
+assign BUS_D       = ul_oe ? ul_dout : 8'hZZ;
+assign BUF_DIR     = {ul_oe, 1'b0};   // 0 = towards the FPGA (both 74ALVC164245); [1] = data
 assign BUS_NINT    = 1'b1;    // open drain (74LVC2G07): 1 = released
 assign BUS_NWAIT   = 1'b1;
 assign BUS_NBUSRQ  = 1'b1;
 assign BUS_NROMOE  = 1'b0;    // transistor off: host ROM enabled
-assign BUS_NIORQGE = 1'b0;    // transistor off: host ports enabled
+assign BUS_NIORQGE = ul_oe;   // 0 = transistor off: host ports enabled
 
 assign SD_NCS = 1'b1;
 assign I2C_SCL = 1'bz;  assign I2C_SDA = 1'bz;
@@ -95,7 +100,7 @@ zx_core u_core (
 	.dram_dq(DRAM_DQ), .dram_a(DRAM_A), .dram_ba(DRAM_BA), .dram_dqm(DRAM_DQM), .dram_nras(DRAM_NRAS),
 	.dram_ncas(DRAM_NCAS), .dram_nwe(DRAM_NWE),
 	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
-	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET),
+	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET), .ul_oe(ul_oe), .ul_dout(ul_dout),
 	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(DATA0),
 	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .dbg_h(), .dbg_v(), .dbg_locked()
 );

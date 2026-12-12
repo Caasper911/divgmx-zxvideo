@@ -10,7 +10,8 @@
 // the palette write (Pentagon 4096 without #FF37: always; data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15,
 // B: D0 D5 A8 A13}, the high bit first); #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET.
 // ULA+ (full decoding): #BF3B register (D7..D6 group: 00 palette, 01 mode; D5..D0 entry), #FF3B data: palette
-// entry write (up_we) / mode D0 = palette on (ulap_on). Writes only: the card does not answer reads of #FF3B.
+// entry write (up_we) / mode D0 = palette on (ulap_on). Reads of #FF3B are answered in zx_core / the top (up_reg,
+// up_mode, up_last give the byte).
 // TR-DOS (as the Pentagon): on by an M1 fetch from #3Dxx with ROM 48 (#7FFD D4), off by an M1 fetch from #4000+.
 // Every RAM write (#4000-#FFFF) also goes out as a shadow write {page, offset} for the SDRAM.
 module zx_sniff #(
@@ -45,6 +46,9 @@ module zx_sniff #(
 	output reg  [5:0]  up_idx = 6'd0,
 	output reg  [7:0]  up_d = 8'd0,
 	output reg         ulap_on = 1'b0,
+	output reg  [7:0]  up_reg = 8'd0,    // the selected register
+	output reg  [7:0]  up_mode = 8'd0,   // the last byte written to the mode register (#40)
+	output reg  [7:0]  up_last = 8'd0,   // the last byte written to #FF3B
 	// keyboard reads
 	output reg         kb_we = 1'b0,
 	output reg  [7:0]  kb_rows = 8'hFF,
@@ -106,7 +110,6 @@ always @(posedge clk) begin
 end
 wire fetch = (f_cnt == FILT);
 
-reg [7:0] up_reg = 8'd0;
 reg [3:0] rst_cnt = 4'd0;
 wire reset = (rst_cnt == 4'd15);
 assign host_reset = reset;
@@ -123,6 +126,7 @@ always @(posedge clk) begin
 		peff7 <= 8'd0;
 		dos <= 1'b0;
 		ulap_on <= 1'b0;
+		up_mode <= 8'd0;
 	end
 	else if (fetch) begin
 		if (a2[15:14] != 2'b00)
@@ -154,7 +158,8 @@ always @(posedge clk) begin
 			if (a2 == 16'hBF3B) up_reg <= d2;
 			if (a2 == 16'hFF3B) begin
 				if (up_reg[7:6] == 2'b00) begin up_we <= 1'b1; up_idx <= up_reg[5:0]; up_d <= d2; end
-				if (up_reg == 8'h40) ulap_on <= d2[0];
+				if (up_reg == 8'h40) begin ulap_on <= d2[0]; up_mode <= d2; end
+				up_last <= d2;
 			end
 		end
 	end

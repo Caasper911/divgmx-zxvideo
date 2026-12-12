@@ -144,3 +144,4 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_DQM
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_NRAS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_NCAS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_NWE
+set_instance_assignment -name IO_MAXIMUM_TOGGLE_RATE "0 MHz" -to DCLK

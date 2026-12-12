@@ -19,6 +19,9 @@ module zx_core #(
 	input  wire        bus_nrd,
 	input  wire        bus_nm1,
 	input  wire        bus_nreset,
+	// the only bus output: ULA+ data port #FF3B read (the top drives BUS_D, BUF_DIR(1), BUS_NIORQGE while ul_oe)
+	output wire        ul_oe,
+	output reg  [7:0]  ul_dout = 8'hFF,
 	// configuration flash (settings)
 	output wire        spi_clk,
 	output wire        spi_ncs,
@@ -61,14 +64,15 @@ wire dos, host_reset, pal_we;
 wire [11:0] pal_d;
 wire up_we, ulap_on;
 wire [5:0] up_idx;
-wire [7:0] up_d;
+wire [7:0] up_d, up_reg, up_mode, up_last, up_q3;
 wire kb_we;
 wire [7:0] kb_rows;
 wire [4:0] kb_d;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
 	.bus_nwr(bus_nwr), .bus_nrd(bus_nrd), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
 	.kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
-	.up_we(up_we), .up_idx(up_idx), .up_d(up_d), .ulap_on(ulap_on),
+	.up_we(up_we), .up_idx(up_idx), .up_d(up_d), .ulap_on(ulap_on), .up_reg(up_reg), .up_mode(up_mode),
+	.up_last(up_last),
 	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .border_bri(border_bri), .p7ffd(p7ffd), .pff(pff),
 	.peff7(peff7), .dos(dos), .host_reset(host_reset), .pal_we(pal_we), .pal_d(pal_d),
 	.sh_we(sh_we), .sh_addr(sh_addr));
@@ -128,7 +132,14 @@ zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .
 zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
 	.ridx(lb_wd[9:6]), .rgb(pc1), .ridx2(lb_wd[3:0]), .rgb2(pc2));
 zx_ulapal u_ulapal (.clk(clk_sys), .we(up_we), .widx(up_idx), .wd(up_d),
-	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2));
+	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2), .ridx3(up_reg[5:0]), .q3(up_q3));
+
+// ULA+ read back (#FF3B): the selected palette entry / the mode byte / the last data byte; answered only with
+// ULA+ on in the OSD. ul_oe straight from the bus pins (as divgmx_basic): IN cycle (/IORQ, /RD low, /M1 high),
+// full address; the byte is set up long before (the register is selected by an earlier OUT)
+always @(posedge clk_sys)
+	ul_dout <= (up_reg[7:6] == 2'b00) ? up_q3 : (up_reg == 8'h40) ? up_mode : up_last;
+assign ul_oe = !set[16] && !bus_niorq && !bus_nrd && bus_nm1 && bus_a == 16'hFF3B;
 
 // genlock event: host line 33 + shift Y, T 0 (line 32 + shift Y is complete in the line buffer)
 wire [8:0] ev_line = 9'd33 + {{4{vsh[4]}}, vsh};
