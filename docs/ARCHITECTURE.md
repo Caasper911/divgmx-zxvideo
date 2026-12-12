@@ -43,7 +43,7 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
 
 Вывод отстаёт от луча хоста на одну строку (64 мкс), кадровый буфер не нужен.
 
-## Ф1-Ф3б (сейчас)
+## Ф1-Ф4 (сейчас)
 
 `rtl/divgmx_zxvideo.v` — топ (пины, PLL, `dvi_out`), всё остальное в `rtl/zx_core.v` (его же симулирует
 `sim/tb_f1.v`):
@@ -66,6 +66,11 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
   `sdram_ctrl` (54 МГц, CL2, DRAM_CLK = clk_sdr через DDIO в топе). Рисовальщик в 16C читает через тот же порт
   страницы 4 / 6 (2 байта на группу), страницы 5 / 7 — из BRAM.
 - Без захвата (нет INT) — заставка Ф0, 625 строк.
+- ОСД (Ф4): `zx_sniff` -> чтения клавиатуры {A15..A8, D4..D0} -> `osd_menu` (clk_sys: матрица, события, пункты,
+  настройки `set[14:0]`) <-> `osd_flash` (SPI по пинам AS в топе: чтение при старте, Save). Настройки
+  управляют `opt_pal` / `opt_timex` / 16C, событием genlock (Shift Y); в clk_pix через двойной регистр —
+  чтение `line_buf` (Shift X, чётность Shift Y), scanlines, `osd_draw` (окно поверх картинки, `osd_rom`:
+  текст + шрифт).
 
 `bus/zxbus_probe.v` (диагностика Ф0б) в сборку не входит, остаётся для тестов `tb_f0`.
 
@@ -82,7 +87,9 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
 | `src/rtl/bus/zx_host.v`, `zx_sniff.v` | время хоста; перехват шины, порты |
 | `src/rtl/video/zx_vram.v`, `zx_render.v`, `line_buf.v` | видеопамять, рисовальщик, строковый буфер |
 | `src/rtl/video/zx_palette.v` | палитра 16 x 12 бит |
+| `src/rtl/osd/osd_menu.v`, `osd_flash.v`, `osd_draw.v`, `osd_rom.v` | ОСД: меню, флэш, окно, ПЗУ (генерирует `src/tools/mkosd.py`) |
 | `src/rtl/sdram/sdram_ctrl.v`, `sdram_port.v` | SDRAM: контроллер 54 МГц, порт clk_sys |
 | `src/rtl/bus/zxbus_probe.v` | диагностика шины Ф0б (только тесты) |
+| `src/sim/spi_flash_model.v`, `osd_font.hex`, `osd_text.hex` | модель флэш, шрифт и текст для проверки ОСД |
 | `src/sim/tb_f0.v`, `tb_f1.v`, `run_sim.sh`, `ppm2png.ps1` | тесты iverilog (f0 блоки, f1 система с моделью хоста) |
 | `src/divgmx_zxvideo.qsf/.sdc/.cof`, `Makefile` | проект Quartus |

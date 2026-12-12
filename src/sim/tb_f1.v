@@ -12,6 +12,12 @@
 // #F6; paper colours), entry 2
 // in frame CAP before the border turns red (checked from the change on), and an #xxFF write in TR-DOS (M1 fetch
 // from #3Dxx with ROM 48), which has to be ignored. Expected colours come from a palette model.
+// Settings come from the SPI flash model: modes 1 2 6 preload a record with Timex, 0 and 16 a blank flash
+// (defaults). +mode=100: the OSD: record with scanlines 25 %, mode 0 screen, then keys through sniffed #FE reads
+// (the host scans the keyboard all the time): CS+SS+M opens the menu, 6 / 8 set shift X +2, shift Y +1,
+// scanlines 50 %, Save (flash contents checked); frame A with the menu open is checked against the font and the
+// text (osd_font.hex, osd_text.hex from tools/mkosd.py), then the menu is closed and frame B is checked: paper
+// moved by the shifts, odd output lines at 50 %.
 `timescale 1ns/1ps
 module tb_f1;
 
@@ -31,7 +37,7 @@ wire bus_clk_pin = bus_clk ^ glitch;
 reg bus_nint = 1;
 reg [15:0] A = 16'h0000;
 reg [7:0] D = 8'hFF;
-reg nmreq = 1, niorq = 1, nwr = 1, nm1 = 1, nreset = 1;
+reg nmreq = 1, niorq = 1, nwr = 1, nrd = 1, nm1 = 1, nreset = 1;
 
 localparam TTOT = 71680;
 integer tb_t = TTOT - 200, tb_frame = -1, edges = 0;
@@ -74,9 +80,48 @@ task io_write(input [15:0] a, input [7:0] d);
 	end
 endtask
 
+// keyboard of the host model: tkb[r * 5 + b] = 1 pressed; an IN of #FE answers the rows selected by A15..A8
+reg [39:0] tkb = 40'd0;
+function [7:0] kresp(input [7:0] rows);
+	integer r;
+	begin
+		kresp = 8'hFF;
+		for (r = 0; r < 8; r = r + 1) if (!rows[r]) kresp[4:0] = kresp[4:0] & ~tkb[r * 5 +: 5];
+	end
+endfunction
+task io_read(input [15:0] a);
+	begin
+		tick; A = a;                       // T1
+		tick; niorq = 0; nrd = 0; D = kresp(a[15:8]);   // T2
+		tick;                              // TW
+		tick;                              // T3
+		@(negedge bus_clk); niorq = 1; nrd = 1; D = 8'hFF;
+	end
+endtask
+task keyscan;
+	integer r;
+	begin
+		for (r = 0; r < 8; r = r + 1) io_read({~(8'h01 << r), 8'hFE});
+	end
+endtask
+task scan_ms(input real t);
+	real t0;
+	begin
+		t0 = $realtime;
+		while ($realtime - t0 < t * 1e6) keyscan;
+	end
+endtask
+localparam [39:0] K_CS = 40'd1 << 0, K_SS = 40'd1 << 36, K_M = 40'd1 << 37, K_5 = 40'd1 << 19, K_6 = 40'd1 << 24,
+	K_7 = 40'd1 << 23, K_8 = 40'd1 << 22, K_ENT = 40'd1 << 30;
+task press(input [39:0] k);
+	begin tkb = k; scan_ms(1.0); tkb = 0; scan_ms(1.0); end
+endtask
+
 // patterns: offset o of page 5 (0..#3FFF); attribute-like bytes never flash
 integer mode = 0;
+reg osd = 0;
 reg opt_pal = 0, opt_timex = 0;
+reg [14:0] exp_set;
 reg [11:0] tpal [0:15];         // palette model {R, G, B}
 // #xxFF write giving the palette entry the colour c (data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15, B: D0 D5 A8 A13})
 task pal_write(input [11:0] c);
@@ -107,8 +152,16 @@ localparam CAP = 2;    // host frame shown in the captured output frame
 integer i;
 initial begin
 	if (!$value$plusargs("mode=%d", mode)) mode = 0;
+	if (mode == 100) begin osd = 1; mode = 0; end
 	opt_timex = (mode == 1 || mode == 2 || mode == 6);
 	opt_pal = !opt_timex;
+	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
+	exp_set = opt_timex ? 15'h0005 : osd ? 15'h2004 : 15'h0004;
+	#1;
+	if (opt_timex || osd) begin
+		u_flash.mem[0] = 8'h5A; u_flash.mem[1] = 8'h56; u_flash.mem[2] = exp_set[7:0];
+		u_flash.mem[3] = {1'b0, exp_set[14:8]}; u_flash.mem[4] = exp_set[7:0] ^ {1'b0, exp_set[14:8]} ^ 8'hA5;
+	end
 	for (i = 0; i < 16; i = i + 1)
 		tpal[i] = {i[1] ? (i[3] ? 4'd15 : 4'd10) : 4'd0, i[2] ? (i[3] ? 4'd15 : 4'd10) : 4'd0,
 			i[0] ? (i[3] ? 4'd15 : 4'd10) : 4'd0};
@@ -140,6 +193,9 @@ initial begin
 		io_write(16'h7FFD, 8'h00);
 	end
 	$display("host: screen written by T %0d of frame %0d", tb_t, tb_frame);
+	if (u_core.set !== exp_set) begin errors = errors + 1; $display("FAIL: settings %h, want %h (flash load)", u_core.set, exp_set); end
+	else $display("settings loaded: %h", u_core.set);
+	if (osd) osd_run;
 	if (opt_pal) begin
 		wait_ft(CAP, 50 * 224 + 20);
 		io_write(16'h00FE, 8'd2);
@@ -163,11 +219,13 @@ wire [1:0] dram_ba;
 wire dram_dqm, dram_nras, dram_ncas, dram_nwe;
 sdram_model u_sdram (.clk(clk_sdr), .dq(dram_dq), .a(dram_a), .ba(dram_ba), .dqm(dram_dqm), .nras(dram_nras),
 	.ncas(dram_ncas), .nwe(dram_nwe));
-zx_core #(.SDRAM_INIT(800)) u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_sdr(clk_sdr),
+wire spi_clk, spi_ncs, spi_mosi, spi_miso;
+spi_flash_model u_flash (.sck(spi_clk), .ncs(spi_ncs), .mosi(spi_mosi), .miso(spi_miso));
+zx_core #(.SDRAM_INIT(800), .MS(2160)) u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_sdr(clk_sdr),
 	.dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm), .dram_nras(dram_nras),
 	.dram_ncas(dram_ncas), .dram_nwe(dram_nwe), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
-	.bus_a(A), .bus_d(D), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nm1(nm1),
-	.bus_nreset(nreset), .opt_pal(opt_pal), .opt_timex(opt_timex), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
+	.bus_a(A), .bus_d(D), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nrd(nrd), .bus_nm1(nm1),
+	.bus_nreset(nreset), .spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(spi_miso), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
 	.dbg_h(vh), .dbg_v(vv), .dbg_locked(locked));
 
 always @(posedge clk_pix) if (u_core.sync_ev)
@@ -176,9 +234,9 @@ always @(posedge clk_pix) if (u_core.sync_ev)
 
 // ---------------------------------------------------------------- capture
 reg [23:0] img [0:720*576-1];
-integer cap = 0, n = 0, f;
+integer cap = 0, n = 0, f, cap_frame = CAP;
 always @(posedge clk_pix) begin
-	if (cap == 0 && locked && tb_frame == CAP && vv == 0 && vh == 0) cap = 1;
+	if (cap == 0 && locked && tb_frame == cap_frame && vv == 0 && vh == 0) begin cap = 1; n = 0; end
 	if (cap == 1 && de) begin
 		img[n] = {r, g, b};
 		n = n + 1;
@@ -240,7 +298,9 @@ reg dos_seen = 0;
 always @(posedge clk_sys) if (u_core.dos) dos_seen = 1;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
-	wait (cap == 2);
+	#1;
+	if (osd) cap_frame = 9999;
+	wait (!osd && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
 		mode == 6 ? "out/f1_m6.ppm" : "out/f1_m16.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
@@ -293,6 +353,116 @@ initial if (!$test$plusargs("lock")) begin
 	$finish;
 end
 
+// ---------------------------------------------------------------- +mode=100: the OSD
+reg [7:0] ofont [0:767];
+reg [7:0] otext [0:383];
+initial begin $readmemh("osd_font.hex", ofont); $readmemh("osd_text.hex", otext); end
+reg [63:0] tval [2:8];
+function [7:0] ochar(input integer row, input integer col);
+	reg [63:0] t;
+	begin
+		ochar = otext[row * 32 + col];
+		t = 64'h2020202020202020;
+		if (row >= 2 && row <= 8 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
+		if (row == 10 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
+		if (row == 10 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
+	end
+endfunction
+
+task osd_fail(input [8*40-1:0] what);
+	begin errors = errors + 1; $display("FAIL: %0s", what); end
+endtask
+
+task save_ppm(input [8*40-1:0] name);
+	begin
+		f = $fopen(name, "w");
+		$fwrite(f, "P3\n720 576\n255\n");
+		for (i = 0; i < 720 * 576; i = i + 1) $fwrite(f, "%0d %0d %0d\n", img[i][23:16], img[i][15:8], img[i][7:0]);
+		$fclose(f);
+	end
+endtask
+
+integer row, col, ln2, px, xx, yy2, bit2, nchk;
+reg [7:0] c8;
+reg [23:0] want, got;
+task osd_run;
+	begin
+		// open
+		tkb = K_CS | K_SS | K_M; scan_ms(12.0); tkb = 0; scan_ms(0.5);
+		if (u_core.osd_on !== 1'b1) osd_fail("menu did not open");
+		press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
+		press(K_6); press(K_8);                            // shift Y +1
+		press(K_6); press(K_8);                            // scanlines 25 % -> 50 %
+		press(K_6); press(K_ENT);                          // save
+		while (u_core.sv_st == 2'd1) scan_ms(0.5);
+		$display("osd: sel %0d, settings %h, save state %0d; flash %h %h %h %h %h, %0d erases, %0d programs, %0d errors",
+			u_core.sel, u_core.set, u_core.sv_st, u_flash.mem[0], u_flash.mem[1], u_flash.mem[2], u_flash.mem[3],
+			u_flash.mem[4], u_flash.erases, u_flash.programs, u_flash.errors);
+		if (u_core.sel !== 3'd5) osd_fail("item not Save");
+		if (u_core.set !== 15'h4114) osd_fail("settings not 4114");
+		if (u_core.sv_st !== 2'd2) osd_fail("save not ok");
+		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h56 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
+			u_flash.mem[4] !== 8'hF0) osd_fail("flash record");
+		if (u_flash.errors != 0 || u_flash.erases != 1 || u_flash.programs != 1) osd_fail("flash protocol");
+
+		// frame A: the menu
+		cap_frame = tb_frame + 2;
+		wait (cap == 2);
+		save_ppm("out/f1_m100a.ppm");
+		tval[2] = "Palette "; tval[3] = "On      "; tval[4] = "+2      "; tval[5] = "+1      ";
+		tval[6] = "50%     "; tval[7] = "Saved   "; tval[8] = "        ";
+		bad = 0; nchk = 0;
+		for (row = 0; row < 12; row = row + 1)
+			for (col = 0; col < 32; col = col + 1) begin
+				c8 = ochar(row, col);
+				for (ln2 = 0; ln2 < 8; ln2 = ln2 + 1)
+					for (px = 0; px < 8; px = px + 1) begin
+						bit2 = ofont[(c8 - 8'h20) * 8 + ln2][7 - px];
+						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 7) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
+							bit2 ? ((row >= 10) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
+						if (row == 0 || row == 7 || bit2)
+							for (yy2 = 0; yy2 < 2; yy2 = yy2 + 1)
+								for (xx = 0; xx < 2; xx = xx + 1) begin
+									got = img[(192 + row * 16 + ln2 * 2 + yy2) * 720 + 104 + col * 16 + px * 2 + xx];
+									nchk = nchk + 1;
+									if (got !== want) begin
+										if (bad < 5) $display("osd mismatch: row %0d col %0d ln %0d px %0d: got %h want %h",
+											row, col, ln2, px, got, want);
+										bad = bad + 1;
+									end
+								end
+					end
+			end
+		if (bad) osd_fail("menu pixels"); else $display("osd: menu frame right (%0d points checked)", nchk);
+
+		// close
+		tkb = K_CS | K_SS | K_M; scan_ms(12.0); tkb = 0; scan_ms(0.5);
+		if (u_core.osd_on !== 1'b0) osd_fail("menu did not close");
+
+		// frame B: paper moved right 4 points (shift X +2) and up 2 lines (shift Y +1), odd lines at 50 %
+		cap = 0; cap_frame = tb_frame + 2;
+		wait (cap == 2);
+		save_ppm("out/f1_m100b.ppm");
+		bad = 0;
+		for (ln = 0; ln < 192; ln = ln + 1)
+			for (ox = 0; ox < 512; ox = ox + 1) begin
+				ce = expect_px(ln, ox);
+				for (y = 0; y < 2; y = y + 1) begin
+					want = zx_rgb(ce);
+					if (y % 2) want = {1'b0, want[23:17], 1'b0, want[15:9], 1'b0, want[7:1]};
+					got = img[(2 * (48 + ln - 1) + y) * 720 + 104 + 4 + ox];
+					if (got !== want) begin
+						if (bad < 5) $display("shifted paper mismatch: line %0d x %0d got %h want %h", ln, ox, got, want);
+						bad = bad + 1;
+					end
+				end
+			end
+		if (bad) osd_fail("shifted paper"); else $display("osd: shifted paper + scanlines right");
+		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
+		$finish;
+	end
+endtask
+
 // +lock: genlock only, 8 host frames (errors printed by the monitor above), then stop
 initial if ($test$plusargs("lock")) begin
 	wait (tb_frame == 8);
@@ -300,6 +470,6 @@ initial if ($test$plusargs("lock")) begin
 	$finish;
 end
 
-initial if (!$test$plusargs("lock")) begin #90_000_000; $display("FAIL: timeout (cap %0d, locked %0d, frame %0d)", cap, locked, tb_frame); $finish; end
+initial if (!$test$plusargs("lock")) begin #200_000_000; $display("FAIL: timeout (cap %0d, locked %0d, frame %0d)", cap, locked, tb_frame); $finish; end
 
 endmodule

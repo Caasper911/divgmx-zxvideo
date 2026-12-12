@@ -11,14 +11,14 @@
 //            points: left D6 D2 D1 D0, right D7 D5 D4 D3 (I G R B); no FLASH. #7FFD D3: pages 7 / 6.
 // All offsets in the screen page (5, or 7 with #7FFD D3). The mode is taken at the fetch, kept with the group.
 // The SDRAM bytes are asked for at the fetch too; sd_late counts groups whose SDRAM bytes came too late.
-// Window (host coordinates, T 0 = frame start): lines VIS_V0..VIS_V0+287, T states VIS_H0..VIS_H0+179;
+// Window (host coordinates, T 0 = frame start): every line, T states VIS_H0..223 (188 T = 752 points: the 720 shown
+// from T 42 plus room for the OSD shift X; the output reads x = h + 24 - shift); the OSD shift Y picks lines.
 // paper from line PAPER_V, T state PAPER_H (Pentagon: T 17988 = 80 x 224 + 68, checked on the board).
-// Line buffer entry: {bright, G, R, B}, address {line[0], x}.
+// Line buffer entry: the palette index {bright, G, R, B} (looked up in zx_core), address {line[0], x}.
 module zx_render #(
 	parameter PAPER_V = 80,
 	parameter PAPER_H = 68,
-	parameter VIS_V0 = 32,
-	parameter VIS_H0 = 42,
+	parameter VIS_H0 = 36,
 	parameter FETCH_LEAD = 3      // 1..4
 ) (
 	input  wire        clk,
@@ -44,7 +44,7 @@ module zx_render #(
 	output reg  [3:0]  idx_out = 4'd0     // colour on the output now (first point of this T state): palette writes
 );
 
-localparam VIS_H1 = VIS_H0 + 180, VIS_V1 = VIS_V0 + 288;
+localparam VIS_H1 = 224;
 localparam M_STD = 3'd0, M_SCR1 = 3'd1, M_HICOL = 3'd2, M_HIRES = 3'd3, M_16C = 3'd4;
 
 reg [4:0] fcnt = 5'd0;
@@ -115,7 +115,7 @@ always @(posedge clk) begin
 end
 
 // ---------------------------------------------------------------- pixels
-wire vis = (line >= VIS_V0) && (line < VIS_V1) && (hpos >= VIS_H0) && (hpos < VIS_H1);
+wire vis = (hpos >= VIS_H0) && (hpos < VIS_H1);
 wire [8:0] ph = hpos - PAPER_H;
 wire paper = in_py && (hpos >= PAPER_H) && (hpos < PAPER_H + 128);
 wire grp = (ph[1:0] == 2'd0);

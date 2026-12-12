@@ -4,7 +4,9 @@
 // Memory writes into pages 5 / 7 go to the video RAM: #4000-#7FFF = page 5, #C000-#FFFF = page #7FFD D2..D0.
 // Ports (Pentagon 128 decoding): #FE (A0 = 0): border D2..D0, its brightness = ~A3 (#F6: bright border of the
 // palette scheme, entries 8..15; used only with the palette on); #7FFD (A15 = 0, A1 = 0): paging, D5 locks it;
-// #xxFF (A7..A0 = #FF, not in TR-DOS: the system port of the VG93 there): Timex screen mode (when timex_en) and
+// Keyboard: every IN with A0 = 0 (#FE) goes out as {A15..A8, D4..D0} (data taken while /RD is low) for the OSD.
+// #xxFF (A7..A0 = #FF, not in TR-DOS: the system port of the VG93 there): Timex screen mode (stored always, used
+// when the OSD setting says Timex) and
 // the palette write (Pentagon 4096 without #FF37: always; data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15,
 // B: D0 D5 A8 A13}, the high bit first); #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET.
 // TR-DOS (as the Pentagon): on by an M1 fetch from #3Dxx with ROM 48 (#7FFD D4), off by an M1 fetch from #4000+.
@@ -18,9 +20,9 @@ module zx_sniff #(
 	input  wire        bus_nmreq,
 	input  wire        bus_niorq,
 	input  wire        bus_nwr,
+	input  wire        bus_nrd,
 	input  wire        bus_nm1,
 	input  wire        bus_nreset,
-	input  wire        timex_en,     // OSD: Timex port #FF on
 	// video RAM write port: {page 7, offset 13..0}
 	output reg         vram_we = 1'b0,
 	output reg  [14:0] vram_addr = 15'd0,
@@ -36,6 +38,10 @@ module zx_sniff #(
 	// palette write (the entry is the colour on the output, chosen by the renderer)
 	output reg         pal_we = 1'b0,
 	output reg  [11:0] pal_d = 12'd0,
+	// keyboard reads
+	output reg         kb_we = 1'b0,
+	output reg  [7:0]  kb_rows = 8'hFF,
+	output reg  [4:0]  kb_d = 5'h1F,
 	// shadow of the whole RAM (SDRAM): {page 2..0, offset 13..0}
 	output reg         sh_we = 1'b0,
 	output reg  [16:0] sh_addr = 17'd0
@@ -43,17 +49,18 @@ module zx_sniff #(
 
 reg [15:0] a1, a2;
 reg [7:0] d1, d2;
-reg [1:0] mreq_s = 2'b11, iorq_s = 2'b11, wr_s = 2'b11, m1_s = 2'b11, rst_s = 2'b11;
+reg [1:0] mreq_s = 2'b11, iorq_s = 2'b11, wr_s = 2'b11, rd_s = 2'b11, m1_s = 2'b11, rst_s = 2'b11;
 always @(posedge clk) begin
 	a1 <= bus_a; a2 <= a1;
 	d1 <= bus_d; d2 <= d1;
 	mreq_s <= {mreq_s[0], bus_nmreq};
 	iorq_s <= {iorq_s[0], bus_niorq};
 	wr_s   <= {wr_s[0], bus_nwr};
+	rd_s   <= {rd_s[0], bus_nrd};
 	m1_s   <= {m1_s[0], bus_nm1};
 	rst_s  <= {rst_s[0], bus_nreset};
 end
-wire mreq = ~mreq_s[1], iorq = ~iorq_s[1], wr = ~wr_s[1], m1 = ~m1_s[1];
+wire mreq = ~mreq_s[1], iorq = ~iorq_s[1], wr = ~wr_s[1], rd = ~rd_s[1], m1 = ~m1_s[1];
 
 reg [3:0] wr_cnt = 4'd0;
 always @(posedge clk) begin
@@ -63,6 +70,24 @@ always @(posedge clk) begin
 		wr_cnt <= 4'd0;
 end
 wire strobe = (wr_cnt == FILT);
+
+// IN cycle: data of the host (the keyboard of the Pentagon) taken on every sample while /IORQ and /RD are low,
+// handed out when the cycle ends
+reg [3:0] in_cnt = 4'd0;
+reg [7:0] in_a = 8'hFF;
+reg [4:0] in_d = 5'h1F;
+reg in_lo = 1'b0;
+always @(posedge clk) begin
+	kb_we <= 1'b0;
+	if (iorq && rd && !m1) begin
+		if (in_cnt != 4'd15) in_cnt <= in_cnt + 4'd1;
+		if (in_cnt >= FILT) begin in_d <= d2[4:0]; in_a <= a2[15:8]; in_lo <= !a2[0]; end
+	end else begin
+		if (in_cnt > FILT && in_lo) begin kb_we <= 1'b1; kb_rows <= in_a; kb_d <= in_d; end
+		in_cnt <= 4'd0;
+		in_lo <= 1'b0;
+	end
+end
 
 // M1 opcode fetch (M1 with MREQ; M1 with IORQ is the interrupt acknowledge)
 reg [3:0] f_cnt = 4'd0;
@@ -111,7 +136,7 @@ always @(posedge clk) begin
 			if (!a2[0]) begin border <= d2[2:0]; border_bri <= !a2[3]; end
 			if (!a2[15] && !a2[1] && !p7ffd[5]) p7ffd <= d2;
 			if (a2[7:0] == 8'hFF && !dos) begin
-				if (timex_en) pff <= d2;
+				pff <= d2;
 				pal_we <= 1'b1;
 				pal_d <= ~{d2[1], d2[6], a2[9], a2[14], d2[4], d2[7], a2[12], a2[15], d2[0], d2[5], a2[8], a2[13]};
 			end

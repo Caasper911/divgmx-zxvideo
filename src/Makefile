@@ -38,7 +38,7 @@ clean:
 	rm -rf db incremental_db $(OUT) greybox_tmp *.qws
 
 KIT = ../build/divgmx_zxvideo
-CHECK ?= tools/check_f3b.txt
+CHECK ?= tools/check_f4.txt
 
 kit: $(OUT)/$(PROJECT).jic
 	rm -rf $(KIT)/* $(KIT).zip

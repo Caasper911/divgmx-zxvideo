@@ -61,7 +61,7 @@ assign BUS_NBUSRQ  = 1'b1;
 assign BUS_NROMOE  = 1'b0;    // transistor off: host ROM enabled
 assign BUS_NIORQGE = 1'b0;    // transistor off: host ports enabled
 
-assign NCSO = 1'b1;  assign ASDO = 1'b0;  assign DCLK = 1'b0;  assign SD_NCS = 1'b1;
+assign SD_NCS = 1'b1;
 assign I2C_SCL = 1'bz;  assign I2C_SDA = 1'bz;
 assign OUT_L = 1'b0;  assign OUT_R = 1'b0;
 
@@ -83,13 +83,20 @@ altddio_out #(
 // ---------------------------------------------------------------- the card
 wire [7:0] r, g, b;
 wire hs, vs, de;
+// configuration flash (W25Q64): the AS pins are regular I/O after configuration (qsf RESERVE_* "USE AS REGULAR
+// IO"): settings of the OSD
+wire spi_clk, spi_ncs, spi_mosi;
+assign DCLK = spi_clk;
+assign NCSO = spi_ncs;
+assign ASDO = spi_mosi;
+
 zx_core u_core (
 	.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_sdr(clk_sdr),
 	.dram_dq(DRAM_DQ), .dram_a(DRAM_A), .dram_ba(DRAM_BA), .dram_dqm(DRAM_DQM), .dram_nras(DRAM_NRAS),
 	.dram_ncas(DRAM_NCAS), .dram_nwe(DRAM_NWE),
 	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
-	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET),
-	.opt_pal(1'b1), .opt_timex(1'b0),   // OSD stubs: palette on, Timex off (#xxFF writes the palette)
+	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET),
+	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(DATA0),
 	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .dbg_h(), .dbg_v(), .dbg_locked()
 );
 

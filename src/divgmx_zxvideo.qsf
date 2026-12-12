@@ -31,6 +31,10 @@ set_global_assignment -name VERILOG_FILE rtl/video/zx_vram.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_render.v
 set_global_assignment -name VERILOG_FILE rtl/video/line_buf.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_palette.v
+set_global_assignment -name VERILOG_FILE rtl/osd/osd_draw.v
+set_global_assignment -name VERILOG_FILE rtl/osd/osd_flash.v
+set_global_assignment -name VERILOG_FILE rtl/osd/osd_menu.v
+set_global_assignment -name VERILOG_FILE rtl/osd/osd_rom.v
 set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_ctrl.v
 set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_port.v
 set_global_assignment -name SDC_FILE divgmx_zxvideo.sdc
