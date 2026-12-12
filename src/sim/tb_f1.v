@@ -121,7 +121,9 @@ endtask
 integer mode = 0;
 reg osd = 0;
 reg opt_pal = 0, opt_timex = 0;
-reg [14:0] exp_set;
+reg [15:0] exp_set;
+reg gs = 0;                      // +mode=200: gigascreen (noflic)
+reg [7:0] m7 [0:16383];
 reg [11:0] tpal [0:15];         // palette model {R, G, B}
 // #xxFF write giving the palette entry the colour c (data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15, B: D0 D5 A8 A13})
 task pal_write(input [11:0] c);
@@ -153,14 +155,15 @@ integer i;
 initial begin
 	if (!$value$plusargs("mode=%d", mode)) mode = 0;
 	if (mode == 100) begin osd = 1; mode = 0; end
+	if (mode == 200) begin gs = 1; mode = 0; end
 	opt_timex = (mode == 1 || mode == 2 || mode == 6);
 	opt_pal = !opt_timex;
 	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
-	exp_set = opt_timex ? 15'h0005 : osd ? 15'h2004 : 15'h0004;
+	exp_set = opt_timex ? 16'h0005 : osd ? 16'h2004 : 16'h0004;
 	#1;
 	if (opt_timex || osd) begin
 		u_flash.mem[0] = 8'h5A; u_flash.mem[1] = 8'h56; u_flash.mem[2] = exp_set[7:0];
-		u_flash.mem[3] = {1'b0, exp_set[14:8]}; u_flash.mem[4] = exp_set[7:0] ^ {1'b0, exp_set[14:8]} ^ 8'hA5;
+		u_flash.mem[3] = exp_set[15:8]; u_flash.mem[4] = exp_set[7:0] ^ exp_set[15:8] ^ 8'hA5;
 	end
 	for (i = 0; i < 16; i = i + 1)
 		tpal[i] = {i[1] ? (i[3] ? 4'd15 : 4'd10) : 4'd0, i[2] ? (i[3] ? 4'd15 : 4'd10) : 4'd0,
@@ -196,6 +199,7 @@ initial begin
 	if (u_core.set !== exp_set) begin errors = errors + 1; $display("FAIL: settings %h, want %h (flash load)", u_core.set, exp_set); end
 	else $display("settings loaded: %h", u_core.set);
 	if (osd) osd_run;
+	if (gs) gs_run;
 	if (opt_pal) begin
 		wait_ft(CAP, 50 * 224 + 20);
 		io_write(16'h00FE, 8'd2);
@@ -299,8 +303,8 @@ always @(posedge clk_sys) if (u_core.dos) dos_seen = 1;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
 	#1;
-	if (osd) cap_frame = 9999;
-	wait (!osd && cap == 2);
+	if (osd || gs) cap_frame = 9999;
+	wait (!osd && !gs && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
 		mode == 6 ? "out/f1_m6.ppm" : "out/f1_m16.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
@@ -357,13 +361,13 @@ end
 reg [7:0] ofont [0:767];
 reg [7:0] otext [0:383];
 initial begin $readmemh("osd_font.hex", ofont); $readmemh("osd_text.hex", otext); end
-reg [63:0] tval [2:8];
+reg [63:0] tval [2:9];
 function [7:0] ochar(input integer row, input integer col);
 	reg [63:0] t;
 	begin
 		ochar = otext[row * 32 + col];
 		t = 64'h2020202020202020;
-		if (row >= 2 && row <= 8 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
+		if (row >= 2 && row <= 9 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
 		if (row == 10 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
 		if (row == 10 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
 	end
@@ -390,7 +394,7 @@ task osd_run;
 		// open
 		tkb = K_CS | K_SS | K_M; scan_ms(12.0); tkb = 0; scan_ms(0.5);
 		if (u_core.osd_on !== 1'b1) osd_fail("menu did not open");
-		press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
+		press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
 		press(K_6); press(K_8);                            // shift Y +1
 		press(K_6); press(K_8);                            // scanlines 25 % -> 50 %
 		press(K_6); press(K_ENT);                          // save
@@ -398,8 +402,8 @@ task osd_run;
 		$display("osd: sel %0d, settings %h, save state %0d; flash %h %h %h %h %h, %0d erases, %0d programs, %0d errors",
 			u_core.sel, u_core.set, u_core.sv_st, u_flash.mem[0], u_flash.mem[1], u_flash.mem[2], u_flash.mem[3],
 			u_flash.mem[4], u_flash.erases, u_flash.programs, u_flash.errors);
-		if (u_core.sel !== 3'd5) osd_fail("item not Save");
-		if (u_core.set !== 15'h4114) osd_fail("settings not 4114");
+		if (u_core.sel !== 3'd6) osd_fail("item not Save");
+		if (u_core.set !== 16'h4114) osd_fail("settings not 4114");
 		if (u_core.sv_st !== 2'd2) osd_fail("save not ok");
 		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h56 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
 			u_flash.mem[4] !== 8'hF0) osd_fail("flash record");
@@ -409,8 +413,8 @@ task osd_run;
 		cap_frame = tb_frame + 2;
 		wait (cap == 2);
 		save_ppm("out/f1_m100a.ppm");
-		tval[2] = "Palette "; tval[3] = "On      "; tval[4] = "+2      "; tval[5] = "+1      ";
-		tval[6] = "50%     "; tval[7] = "Saved   "; tval[8] = "        ";
+		tval[2] = "Palette "; tval[3] = "On      "; tval[4] = "Auto    "; tval[5] = "+2      "; tval[6] = "+1      ";
+		tval[7] = "50%     "; tval[8] = "Saved   "; tval[9] = "        ";
 		bad = 0; nchk = 0;
 		for (row = 0; row < 12; row = row + 1)
 			for (col = 0; col < 32; col = col + 1) begin
@@ -418,9 +422,9 @@ task osd_run;
 				for (ln2 = 0; ln2 < 8; ln2 = ln2 + 1)
 					for (px = 0; px < 8; px = px + 1) begin
 						bit2 = ofont[(c8 - 8'h20) * 8 + ln2][7 - px];
-						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 7) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
+						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 8) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
 							bit2 ? ((row >= 10) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
-						if (row == 0 || row == 7 || bit2)
+						if (row == 0 || row == 8 || bit2)
 							for (yy2 = 0; yy2 < 2; yy2 = yy2 + 1)
 								for (xx = 0; xx < 2; xx = xx + 1) begin
 									got = img[(192 + row * 16 + ln2 * 2 + yy2) * 720 + 104 + col * 16 + px * 2 + xx];
@@ -458,6 +462,73 @@ task osd_run;
 				end
 			end
 		if (bad) osd_fail("shifted paper"); else $display("osd: shifted paper + scanlines right");
+		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
+		$finish;
+	end
+endtask
+
+// ---------------------------------------------------------------- +mode=200: gigascreen / noflic
+// Screen 7 (through #C000 with #7FFD = 7): pixels of screen 5 xor F0, attributes with ink and paper swapped.
+// From frame 1 the host switches the screen (#7FFD D3) at T 200 of every frame; noflic has to come on after 4
+// changes (not before), and the captured frame must show the mean of the two screens at every paper point.
+function [23:0] mix_rgb(input [3:0] c1, input [3:0] c2);
+	reg [11:0] p, q;
+	reg [4:0] sr, sg, sb;
+	begin
+		p = tpal[c1]; q = tpal[c2];
+		sr = p[11:8] + q[11:8]; sg = p[7:4] + q[7:4]; sb = p[3:0] + q[3:0];
+		mix_rgb = {{sr, 3'b000} + sr[4:1], {sg, 3'b000} + sg[4:1], {sb, 3'b000} + sb[4:1]};
+	end
+endfunction
+function [3:0] expect7(input integer ln, input integer ox);
+	integer col, po, bt;
+	reg [7:0] pb, ab;
+	begin
+		col = ox / 16;
+		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
+		pb = m7[po]; ab = m7[16'h1800 + (ln / 8) * 32 + col];
+		bt = 7 - (ox / 2) % 8;
+		expect7 = pb[bt] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
+	end
+endfunction
+integer gf, nf_first, f0;
+reg [7:0] t8;
+task gs_run;
+	begin
+		io_write(16'h7FFD, 8'h07);
+		for (i = 0; i < 16'h1B00; i = i + 1) begin
+			t8 = m5[i];
+			m7[i] = (i < 16'h1800) ? t8 ^ 8'hF0 : {t8[7:6], t8[2:0], t8[5:3]};
+			mem_write(16'hC000 + i, m7[i]);
+		end
+		io_write(16'h7FFD, 8'h00);
+		$display("gigascreen: screen 7 written by frame %0d", tb_frame);
+		nf_first = -1;
+		f0 = tb_frame;
+		cap = 0; cap_frame = f0 + 7;
+		for (gf = f0 + 1; gf <= f0 + 8; gf = gf + 1) begin
+			wait_ft(gf, 200);
+			io_write(16'h7FFD, (gf % 2) ? 8'h08 : 8'h00);
+			if (nf_first < 0 && u_core.nofl_on) nf_first = gf;
+		end
+		$display("gigascreen: noflic on from the frame of change %0d (changes from %0d)", nf_first, f0 + 1);
+		wait (cap == 2);
+		save_ppm("out/f1_m200.ppm");
+		if (!u_core.nofl_on) osd_fail("noflic off");
+		if (nf_first < f0 + 5) osd_fail("noflic on too early");
+		bad = 0;
+		for (ln = 0; ln < 192; ln = ln + 1)
+			for (ox = 0; ox < 512; ox = ox + 1) begin
+				want = mix_rgb(expect_px(ln, ox), expect7(ln, ox));
+				for (y = 0; y < 2; y = y + 1) begin
+					got = img[(2 * (48 + ln) + y) * 720 + 104 + ox];
+					if (got !== want) begin
+						if (bad < 5) $display("noflic mismatch: line %0d x %0d got %h want %h", ln, ox, got, want);
+						bad = bad + 1;
+					end
+				end
+			end
+		if (bad) osd_fail("noflic paper"); else $display("gigascreen: all paper points are the mean of the two screens");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end

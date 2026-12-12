@@ -72,7 +72,7 @@ zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nm
 // OSD menu and the settings
 wire osd_on, ld_done, ld_ok, sv_start, sv_busy, sv_done, sv_ok;
 wire [2:0] sel;
-wire [14:0] set, ld_set;
+wire [15:0] set, ld_set;
 wire [1:0] sv_st;
 osd_menu #(.MS(MS)) u_menu (.clk(clk_sys), .kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
 	.ld_done(ld_done), .ld_ok(ld_ok), .ld_set(ld_set), .sv_start(sv_start), .sv_busy(sv_busy), .sv_done(sv_done),
@@ -83,9 +83,11 @@ osd_flash #(.MS(MS)) u_flash (.clk(clk_sys), .ld_done(ld_done), .ld_ok(ld_ok), .
 wire opt_pal = (set[1:0] == 2'd0);
 wire opt_timex = (set[1:0] == 2'd1);
 wire opt_m16 = set[2];
+wire opt_nofl = !set[15];
+wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row
-wire [2:0] mode = (opt_m16 && peff7[0]) ? 3'd4 : !opt_timex ? 3'd0 : pff[2] ? 3'd3 : pff[1] ? 3'd2 :
+wire [2:0] mode = (opt_m16 && peff7[0]) ? 3'd4 : nofl_on ? 3'd5 : !opt_timex ? 3'd0 : pff[2] ? 3'd3 : pff[1] ? 3'd2 :
 	pff[0] ? 3'd1 : 3'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
@@ -105,16 +107,20 @@ zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd)
 
 wire lb_we;
 wire [10:0] lb_waddr;
-wire [3:0] lb_wd, idx_out;
-wire [11:0] lb_rgb;
+wire [7:0] lb_wd;
+wire [3:0] idx_out;
+wire [11:0] lb_c1, lb_c2;
+// the two colours of a point summed per channel (equal without noflic): levels 0..30
+wire [14:0] lb_rgb = {{1'b0, lb_c1[11:8]} + {1'b0, lb_c2[11:8]}, {1'b0, lb_c1[7:4]} + {1'b0, lb_c2[7:4]},
+	{1'b0, lb_c1[3:0]} + {1'b0, lb_c2[3:0]}};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .nofl_en(opt_nofl), .nofl_on(nofl_on),
 	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
 // palette: looked up as the renderer writes the line buffer (a change shows from that host T state on)
 zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
-	.ridx(lb_wd), .rgb(lb_rgb));
+	.ridx(lb_wd[7:4]), .rgb(lb_c1), .ridx2(lb_wd[3:0]), .rgb2(lb_c2));
 
 // genlock event: host line 33 + shift Y, T 0 (line 32 + shift Y is complete in the line buffer)
 wire [8:0] ev_line = 9'd33 + {{4{vsh[4]}}, vsh};
@@ -141,14 +147,14 @@ assign dbg_v = v;
 assign dbg_locked = host;
 
 // OSD state into clk_pix (changes rarely: a bit skew lasts one clock)
-reg [23:0] osd_s1 = 24'd0, osd_s2 = 24'd0;
+reg [24:0] osd_s1 = 25'd0, osd_s2 = 25'd0;
 always @(posedge clk_pix) begin
 	osd_s1 <= {osd_on, sel, set, sv_st, mode};
 	osd_s2 <= osd_s1;
 end
-wire p_on = osd_s2[23];
-wire [2:0] p_sel = osd_s2[22:20];
-wire [14:0] p_set = osd_s2[19:5];
+wire p_on = osd_s2[24];
+wire [2:0] p_sel = osd_s2[23:21];
+wire [15:0] p_set = osd_s2[20:5];
 wire [1:0] p_sv = osd_s2[4:3];
 wire [2:0] p_mode = osd_s2[2:0];
 wire signed [4:0] p_hsh = p_set[7:3], p_vsh = p_set[12:8];
@@ -156,7 +162,7 @@ wire [1:0] p_scl = p_set[14:13];
 
 // output line v shows host line 32 + shift Y + v / 2: line buffer parity = v[1] ^ shift Y[0];
 // x = h + 24 - 2 * shift X (the buffer starts at T 36)
-wire [11:0] lb_q;
+wire [14:0] lb_q;
 wire [9:0] lb_x = h + 10'd24 - {{4{p_hsh[4]}}, p_hsh, 1'b0};
 line_buf u_lb (.wclk(clk_sys), .we(lb_we), .waddr(lb_waddr), .wdata(lb_rgb),
 	.rclk(clk_pix), .raddr({v[1] ^ p_vsh[0], lb_x}), .rdata(lb_q));
@@ -166,8 +172,12 @@ test_pattern u_pattern (.clk(clk_pix), .h(h), .v(v),
 	.row0(20'd0), .row1(20'd0), .row2(20'd0), .row3(20'd0), .row4(20'd0), .row5(20'd0), .row6(20'd0),
 	.int_blink(1'b0), .clk_alive(1'b0), .int_alive(1'b0), .long_frame(1'b0), .r(tr), .g(tg), .b(tb));
 
-// palette levels 0..15 -> 8 bits (x 17); scanlines darken odd output lines; then the OSD
-wire [7:0] lr = {lb_q[11:8], lb_q[11:8]}, lg = {lb_q[7:4], lb_q[7:4]}, lb = {lb_q[3:0], lb_q[3:0]};
+// sums of two palette levels 0..30 -> 8 bits (x 8.5: a single colour level x 17); scanlines darken odd output
+// lines; then the OSD
+function [7:0] lv8(input [4:0] x);
+	lv8 = {x, 3'b000} + {4'd0, x[4:1]};
+endfunction
+wire [7:0] lr = lv8(lb_q[14:10]), lg = lv8(lb_q[9:5]), lb = lv8(lb_q[4:0]);
 function [7:0] scan(input [7:0] x, input [1:0] m);
 	scan = (m == 2'd1) ? x - {2'b00, x[7:2]} : (m == 2'd2) ? {1'b0, x[7:1]} : x;
 endfunction

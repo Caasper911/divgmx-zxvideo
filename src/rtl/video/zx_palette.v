@@ -1,7 +1,8 @@
 // Palette of 16 colours x 12 bits {R, G, B} (as the Pentagon 4096 TopBoard: three 16 x 4 RAMs), clk_sys.
 // Write: the entry of the colour now on the output (widx: the border while a program writes it) gets wd.
 // Reset (power-up and host /RESET): the standard colours, level 10 normal, 15 bright.
-// Read: combinational; en = 0 gives the standard colours whatever the entries hold.
+// Read: two combinational ports (noflic: two indices a point); en = 0 gives the standard colours whatever the
+// entries hold.
 module zx_palette (
 	input  wire        clk,
 	input  wire        rst,
@@ -10,7 +11,9 @@ module zx_palette (
 	input  wire [11:0] wd,
 	input  wire        en,
 	input  wire [3:0]  ridx,
-	output wire [11:0] rgb
+	output wire [11:0] rgb,
+	input  wire [3:0]  ridx2,
+	output wire [11:0] rgb2
 );
 
 function [11:0] std_pal(input [3:0] x);
@@ -32,5 +35,6 @@ always @(posedge clk) begin
 end
 
 assign rgb = en ? pal[ridx] : std_pal(ridx);
+assign rgb2 = en ? pal[ridx2] : std_pal(ridx2);
 
 endmodule

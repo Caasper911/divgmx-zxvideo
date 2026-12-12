@@ -4,8 +4,9 @@
 //   Enter: change value / run (Save, Defaults). First event on the press, repeat after 400 ms every 100 ms.
 // Matrix: a read of one row (one zero in A15..A8) sets the row; a read of several rows with D4..D0 = 1F releases
 // them; no reads for STALE_MS: all released (a program that stopped polling must not leave keys held).
-// Settings set[14:0]: [1:0] port #FF (0 palette, 1 Timex, 2 off), [2] 16 colours on, [7:3] shift X, [12:8] shift Y
-// (signed -8..+8), [14:13] scanlines (0 off, 1 25 %, 2 50 %). Loaded from the flash at start (ld_ok), saved by
+// Settings set[15:0]: [1:0] port #FF (0 palette, 1 Timex, 2 off), [2] 16 colours on, [7:3] shift X, [12:8] shift Y
+// (signed -8..+8), [14:13] scanlines (0 off, 1 25 %, 2 50 %), [15] noflic off (0 = Auto).
+// Items: 0 port #FF, 1 16 colours, 2 noflic, 3 shift X, 4 shift Y, 5 scanlines, 6 save, 7 defaults. Loaded from the flash at start (ld_ok), saved by
 // the Save item (osd_flash).
 module osd_menu #(
 	parameter MS       = 108000,   // clk_sys clocks a millisecond
@@ -20,7 +21,7 @@ module osd_menu #(
 	// flash
 	input  wire        ld_done,      // load finished (pulse)
 	input  wire        ld_ok,        // the record was valid
-	input  wire [14:0] ld_set,
+	input  wire [15:0] ld_set,
 	output reg         sv_start = 1'b0,
 	input  wire        sv_busy,
 	input  wire        sv_done,      // save finished (pulse)
@@ -28,12 +29,12 @@ module osd_menu #(
 	// menu
 	output reg         osd_on = 1'b0,
 	output reg  [2:0]  sel = 3'd0,
-	output reg  [14:0] set = DEFAULTS,
+	output reg  [15:0] set = DEFAULTS,
 	output reg  [1:0]  sv_st = 2'd0, // 0 idle, 1 busy, 2 saved, 3 error
 	output wire [39:0] keys          // row r, bit b = keys[r * 5 + b], 1 = pressed (for tests)
 );
 
-localparam [14:0] DEFAULTS = 15'h0004;   // palette, 16 colours on, no shift, no scanlines
+localparam [15:0] DEFAULTS = 16'h0004;   // palette, 16 colours on, noflic Auto, no shift, no scanlines
 
 // ---------------------------------------------------------------- 1 ms tick
 reg [16:0] ms_cnt = 17'd0;
@@ -131,20 +132,20 @@ always @(posedge clk) begin
 	if (ld_done && ld_ok) set <= ld_set;
 	if (sv_done) sv_st <= sv_ok ? 2'd2 : 2'd3;
 	if (osd_on && ev != 3'd0) begin
-		if (ev == 3'd1) sel <= (sel == 3'd0) ? 3'd6 : sel - 3'd1;
-		if (ev == 3'd2) sel <= (sel == 3'd6) ? 3'd0 : sel + 3'd1;
+		if (ev == 3'd1) sel <= sel - 3'd1;
+		if (ev == 3'd2) sel <= sel + 3'd1;
 		if (inc || dec)
 			case (sel)
 				3'd0: set[1:0] <= inc ? ((ffm == 2'd2) ? 2'd0 : ffm + 2'd1) : ((ffm == 2'd0) ? 2'd2 : ffm - 2'd1);
 				3'd1: set[2] <= !set[2];
-				3'd2: if (inc && hsh != 5'sd8) set[7:3] <= hsh + 5'sd1;
+				3'd2: set[15] <= !set[15];
+				3'd3: if (inc && hsh != 5'sd8) set[7:3] <= hsh + 5'sd1;
 				      else if (dec && hsh != -5'sd8) set[7:3] <= hsh - 5'sd1;
-				3'd3: if (inc && vsh != 5'sd8) set[12:8] <= vsh + 5'sd1;
+				3'd4: if (inc && vsh != 5'sd8) set[12:8] <= vsh + 5'sd1;
 				      else if (dec && vsh != -5'sd8) set[12:8] <= vsh - 5'sd1;
-				3'd4: set[14:13] <= inc ? ((scl == 2'd2) ? 2'd0 : scl + 2'd1) : ((scl == 2'd0) ? 2'd2 : scl - 2'd1);
-				3'd5: if (inc && !sv_busy) begin sv_start <= 1'b1; sv_st <= 2'd1; end
-				3'd6: if (inc) set <= DEFAULTS;
-				default: ;
+				3'd5: set[14:13] <= inc ? ((scl == 2'd2) ? 2'd0 : scl + 2'd1) : ((scl == 2'd0) ? 2'd2 : scl - 2'd1);
+				3'd6: if (inc && !sv_busy) begin sv_start <= 1'b1; sv_st <= 2'd1; end
+				default: if (inc) set <= DEFAULTS;
 			endcase
 	end
 end

@@ -14,7 +14,11 @@
 // Window (host coordinates, T 0 = frame start): every line, T states VIS_H0..223 (188 T = 752 points: the 720 shown
 // from T 42 plus room for the OSD shift X; the output reads x = h + 24 - shift); the OSD shift Y picks lines.
 // paper from line PAPER_V, T state PAPER_H (Pentagon: T 17988 = 80 x 224 + 68, checked on the board).
-// Line buffer entry: the palette index {bright, G, R, B} (looked up in zx_core), address {line[0], x}.
+// Noflic (gigascreen): #7FFD D3 sampled at every frame start; changed in NF_ON frames in a row -> on, NF_OFF frames
+// without a change -> off (nofl_en = 0: never). While on, a group of the BRAM modes (not 16 colours) is fetched from
+// both screens (page 5 and page 7) and every point gets two indices; zx_core shows the mean of the two colours.
+// Line buffer entry: two palette indices {bright, G, R, B} {screen 5 / the screen, screen 7 / the same} (looked up
+// in zx_core), address {line[0], x}.
 module zx_render #(
 	parameter PAPER_V = 80,
 	parameter PAPER_H = 68,
@@ -31,6 +35,8 @@ module zx_render #(
 	input  wire        scr,          // #7FFD D3: screen in page 7
 	input  wire [7:0]  pff,          // Timex port #FF
 	input  wire        m16,          // #EFF7 D0
+	input  wire        nofl_en,      // OSD Noflic Auto
+	output wire        nofl_on,      // noflic now
 	output reg         sd_rd = 1'b0,
 	output reg  [16:0] sd_addr = 17'd0,
 	input  wire        sd_done,
@@ -40,7 +46,7 @@ module zx_render #(
 	input  wire [7:0]  vram_rdata,
 	output reg         lb_we = 1'b0,
 	output reg  [10:0] lb_addr = 11'd0,
-	output reg  [3:0]  lb_data = 4'd0,
+	output reg  [7:0]  lb_data = 8'd0,
 	output reg  [3:0]  idx_out = 4'd0     // colour on the output now (first point of this T state): palette writes
 );
 
@@ -50,6 +56,24 @@ localparam M_STD = 3'd0, M_SCR1 = 3'd1, M_HICOL = 3'd2, M_HIRES = 3'd3, M_16C = 
 reg [4:0] fcnt = 5'd0;
 always @(posedge clk) if (frame_tick) fcnt <= fcnt + 5'd1;
 wire flash = fcnt[4];
+
+// ---------------------------------------------------------------- noflic detection
+localparam NF_ON = 4, NF_OFF = 10;
+reg scr_f = 1'b0, nf_det = 1'b0;
+reg [3:0] nf_run = 4'd0;
+always @(posedge clk) if (frame_tick) begin
+	scr_f <= scr;
+	if (scr != scr_f) begin
+		if (nf_det) nf_run <= 4'd0;
+		else if (nf_run == NF_ON - 1) begin nf_det <= 1'b1; nf_run <= 4'd0; end
+		else nf_run <= nf_run + 4'd1;
+	end else begin
+		if (!nf_det) nf_run <= 4'd0;
+		else if (nf_run == NF_OFF - 1) begin nf_det <= 1'b0; nf_run <= 4'd0; end
+		else nf_run <= nf_run + 4'd1;
+	end
+end
+assign nofl_on = nofl_en && nf_det;
 
 wire [2:0] mode_now = m16 ? M_16C : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
 
@@ -63,27 +87,44 @@ wire [12:0] pix_off = {py[7:6], py[2:0], py[5:3], fcol};     // pixel byte, 0..#
 wire [9:0]  att_off = {py[7:3], fcol};                       // attribute, 0..#2FF
 
 reg [2:0] fst = 3'd0;
-reg [7:0] nxt_a = 8'd0, nxt_b = 8'd0;
+reg [7:0] nxt_a = 8'd0, nxt_b = 8'd0, nxt_a2 = 8'd0, nxt_b2 = 8'd0, f_a = 8'd0, f_b = 8'd0;
 reg [2:0] nxt_m = 3'd0, fm = 3'd0;
-reg [14:0] b_addr = 15'd0;
+reg [13:0] a_off = 14'd0, b_off = 14'd0;
 reg [2:0] nxt_hc = 3'd0, fhc = 3'd0;
+reg nxt_nf = 1'b0, fnf = 1'b0;
+wire nf_now = nofl_on && mode_now != M_16C;
+// BRAM read: address set in state k, data taken in state k + 3. Noflic: A, B from page 5, then A2, B2 from page 7
 always @(posedge clk) begin
 	case (fst)
 		3'd0: if (t_tick && in_py && in_f) begin
 			fm <= mode_now;
 			fhc <= pff[5:3];
-			vram_raddr <= {scr, (mode_now == M_SCR1), pix_off};
+			fnf <= nf_now;
+			a_off <= {(mode_now == M_SCR1), pix_off};
+			vram_raddr <= {nf_now ? 1'b0 : scr, (mode_now == M_SCR1), pix_off};
 			case (mode_now)
-				M_STD:   b_addr <= {scr, 4'b0110, att_off};
-				M_SCR1:  b_addr <= {scr, 4'b1110, att_off};
-				default: b_addr <= {scr, 1'b1, pix_off};       // hicolour attributes / hires right / 16c
+				M_STD:   b_off <= {4'b0110, att_off};
+				M_SCR1:  b_off <= {4'b1110, att_off};
+				default: b_off <= {1'b1, pix_off};             // hicolour attributes / hires right / 16c
 			endcase
 			fst <= 3'd1;
 		end
-		3'd1: begin vram_raddr <= b_addr; fst <= 3'd2; end
-		3'd2: fst <= 3'd3;
-		3'd3: begin nxt_a <= vram_rdata; fst <= 3'd4; end
-		default: begin nxt_b <= vram_rdata; nxt_m <= fm; nxt_hc <= fhc; fst <= 3'd0; end
+		3'd1: begin vram_raddr <= {fnf ? 1'b0 : scr, b_off}; fst <= 3'd2; end
+		3'd2: begin vram_raddr <= {1'b1, a_off}; fst <= 3'd3; end
+		3'd3: begin f_a <= vram_rdata; vram_raddr <= {1'b1, b_off}; fst <= 3'd4; end
+		3'd4: begin
+			f_b <= vram_rdata;
+			if (fnf) fst <= 3'd5;
+			else begin
+				nxt_a <= f_a; nxt_b <= vram_rdata; nxt_a2 <= f_a; nxt_b2 <= vram_rdata;
+				nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= 1'b0; fst <= 3'd0;
+			end
+		end
+		3'd5: begin nxt_a2 <= vram_rdata; fst <= 3'd6; end
+		default: begin
+			nxt_a <= f_a; nxt_b <= f_b; nxt_b2 <= vram_rdata;
+			nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= 1'b1; fst <= 3'd0;
+		end
 	endcase
 end
 
@@ -119,11 +160,13 @@ wire vis = (hpos >= VIS_H0) && (hpos < VIS_H1);
 wire [8:0] ph = hpos - PAPER_H;
 wire paper = in_py && (hpos >= PAPER_H) && (hpos < PAPER_H + 128);
 wire grp = (ph[1:0] == 2'd0);
-reg [7:0] cur_a = 8'd0, cur_b = 8'd0, cur_c = 8'd0, cur_d = 8'd0;
+reg [7:0] cur_a = 8'd0, cur_b = 8'd0, cur_c = 8'd0, cur_d = 8'd0, cur_a2 = 8'd0, cur_b2 = 8'd0;
 reg [2:0] cur_m = 3'd0;
 reg [2:0] cur_hc = 3'd0;
 wire [7:0] ga = grp ? nxt_a : cur_a;
 wire [7:0] gb = grp ? nxt_b : cur_b;
+wire [7:0] ga2 = grp ? nxt_a2 : cur_a2;
+wire [7:0] gb2 = grp ? nxt_b2 : cur_b2;
 wire [7:0] gc = grp ? nxt_c : cur_c;
 wire [7:0] gd = grp ? nxt_d : cur_d;
 wire [2:0] gm = grp ? nxt_m : cur_m;
@@ -135,9 +178,15 @@ wire lp0 = ga[3'd7 - bi] ^ (gb[7] & flash);
 wire lp1 = ga[3'd6 - bi] ^ (gb[7] & flash);
 wire [3:0] ink = {gb[6], gb[2:0]};
 wire [3:0] pap = {gb[6], gb[5:3]};
+wire lq0 = ga2[3'd7 - bi] ^ (gb2[7] & flash);       // the second screen (noflic)
+wire lq1 = ga2[3'd6 - bi] ^ (gb2[7] & flash);
+wire [3:0] ink2 = {gb2[6], gb2[2:0]};
+wire [3:0] pap2 = {gb2[6], gb2[5:3]};
 // hires: 4 pixels, T states 0, 1 from A, 2, 3 from B
 wire [7:0] hb = ph[1] ? gb : ga;
 wire [3:0] hn = ph[0] ? hb[3:0] : hb[7:4];
+wire [7:0] hb2 = ph[1] ? gb2 : ga2;
+wire [3:0] hn2 = ph[0] ? hb2[3:0] : hb2[7:4];
 wire [3:0] hink = {1'b1, ghc};
 wire [3:0] hpap = {1'b1, ~ghc};
 // 16 colours: byte of this T state, two points
@@ -148,7 +197,17 @@ wire [3:0] c16r = {cb[7], cb[5:3]};
 wire [8:0] hx = hpos - VIS_H0;
 wire [9:0] x0 = {hx[7:0], 2'b00};
 
-reg [15:0] cq_n;                 // the 4 colours of this T state
+reg [15:0] cq_n, cq2_n;          // the 4 colours of this T state (screen 5 / the screen, screen 7 / the same)
+always @* begin
+	if (paper && gm == M_16C)
+		cq2_n = {c16l, c16l, c16r, c16r};
+	else if (paper && gm == M_HIRES)
+		cq2_n = {hn2[3] ? hink : hpap, hn2[2] ? hink : hpap, hn2[1] ? hink : hpap, hn2[0] ? hink : hpap};
+	else if (paper)
+		cq2_n = {lq0 ? ink2 : pap2, lq0 ? ink2 : pap2, lq1 ? ink2 : pap2, lq1 ? ink2 : pap2};
+	else
+		cq2_n = {4{border_bri, border}};
+end
 always @* begin
 	if (paper && gm == M_16C)
 		cq_n = {c16l, c16l, c16r, c16r};
@@ -161,7 +220,7 @@ always @* begin
 end
 
 reg [2:0] wcnt = 3'd0;
-reg [15:0] cq = 16'd0;           // 4 colours, first in [15:12]
+reg [15:0] cq = 16'd0, cq2 = 16'd0;   // 4 colours, first in [15:12]
 reg [9:0] xb = 10'd0;
 reg lpar = 1'b0;
 
@@ -170,11 +229,13 @@ always @(posedge clk) begin
 	if (t_tick) begin
 		if (paper && grp) begin
 			cur_a <= nxt_a; cur_b <= nxt_b; cur_c <= nxt_c; cur_d <= nxt_d; cur_m <= nxt_m; cur_hc <= nxt_hc;
+			cur_a2 <= nxt_a2; cur_b2 <= nxt_b2;
 			if (nxt_m == M_16C && sd_busy) sd_late <= sd_late + 16'd1;
 		end
 		idx_out <= cq_n[15:12];
 		if (vis) begin
 			cq <= cq_n;
+			cq2 <= cq2_n;
 			xb <= x0;
 			lpar <= line[0];
 			wcnt <= 3'd4;
@@ -183,8 +244,9 @@ always @(posedge clk) begin
 		wcnt <= wcnt - 3'd1;
 		lb_we <= 1'b1;
 		lb_addr <= {lpar, xb + (3'd4 - wcnt)};
-		lb_data <= cq[15:12];
+		lb_data <= {cq[15:12], cq2[15:12]};
 		cq <= {cq[11:0], 4'd0};
+		cq2 <= {cq2[11:0], 4'd0};
 	end
 end
 

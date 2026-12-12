@@ -11,12 +11,12 @@ ROWS = [
     "",
     "  Port #FF",
     "  16 colours",
+    "  Noflic",
     "  Shift X",
     "  Shift Y",
     "  Scanlines",
     "  Save settings",
     "  Defaults",
-    "",
     "  INT:           Mode:",
     "  CS+SS+M  6/7 move  5/8 change",
 ]

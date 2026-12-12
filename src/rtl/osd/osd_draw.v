@@ -1,5 +1,5 @@
 // OSD window over the picture (clk_pix): 32 x 12 characters of 8x8, every point 2x2, at X0, Y0 (512 x 192).
-// Text: osd_rom (fixed rows) with the value fields filled here: items (rows 2..8) from column 18, the status row
+// Text: osd_rom (fixed rows) with the value fields filled here: items (rows 2..9) from column 18, the status row
 // 10: INT state from column 8, mode from column 23. Colours: title row white on blue, the chosen item black on
 // grey, the rest white (status / help grey) on the picture darkened to 1/4.
 // Latency: the window is computed for h + 1 (2 clocks of ROMs), so it lines up with the line buffer output
@@ -13,10 +13,10 @@ module osd_draw #(
 	input  wire [9:0]  v,
 	input  wire        on,
 	input  wire [2:0]  sel,
-	input  wire [14:0] set,
+	input  wire [15:0] set,
 	input  wire [1:0]  sv_st,
 	input  wire        locked,
-	input  wire [2:0]  mode,         // 0 standard, 1 screen 1, 2 hicolour, 3 hires, 4 16 colours
+	input  wire [2:0]  mode,         // 0 standard, 1 screen 1, 2 hicolour, 3 hires, 4 16 colours, 5 noflic
 	input  wire [23:0] pic,          // the picture {R, G, B}, lined up with the window
 	output reg  [23:0] rgb
 );
@@ -63,10 +63,11 @@ always @* begin
 	case (s1_row)
 		4'd2: vstr = (ffm == 2'd0) ? "Palette " : (ffm == 2'd1) ? "Timex   " : "Off     ";
 		4'd3: vstr = set[2] ? "On      " : "Off     ";
-		4'd4: vstr = num(hsh);
-		4'd5: vstr = num(vsh);
-		4'd6: vstr = (scl == 2'd0) ? "Off     " : (scl == 2'd1) ? "25%     " : "50%     ";
-		4'd7: vstr = (sv_st == 2'd1) ? "Busy... " : (sv_st == 2'd2) ? "Saved   " : (sv_st == 2'd3) ? "Error   " :
+		4'd4: vstr = set[15] ? "Off     " : "Auto    ";
+		4'd5: vstr = num(hsh);
+		4'd6: vstr = num(vsh);
+		4'd7: vstr = (scl == 2'd0) ? "Off     " : (scl == 2'd1) ? "25%     " : "50%     ";
+		4'd8: vstr = (sv_st == 2'd1) ? "Busy... " : (sv_st == 2'd2) ? "Saved   " : (sv_st == 2'd3) ? "Error   " :
 			"        ";
 		default: vstr = "        ";
 	endcase
@@ -77,12 +78,13 @@ always @* case (mode)
 	3'd2: mstr = "Hicolour";
 	3'd3: mstr = "Hires   ";
 	3'd4: mstr = "16 col  ";
+	3'd5: mstr = "Noflic  ";
 	default: mstr = "Standard";
 endcase
 
 always @* begin
 	code = tq;
-	if (s1_row >= 4'd2 && s1_row <= 4'd8 && s1_col >= 5'd18 && s1_col < 5'd26)
+	if (s1_row >= 4'd2 && s1_row <= 4'd9 && s1_col >= 5'd18 && s1_col < 5'd26)
 		code = ch8(vstr, s1_col - 5'd18);
 	else if (s1_row == 4'd10 && s1_col >= 5'd8 && s1_col < 5'd16)
 		code = ch8(locked ? "locked  " : "no INT  ", s1_col - 5'd8);
