@@ -1,10 +1,12 @@
-// PLL: 50 MHz -> 27 MHz (pixel, 720x576p), 135 MHz (TMDS DDR, 5 x pixel), 108 MHz (system / bus sampling).
-// All three come from one VCO (1080 MHz), so they are phase related.
+// PLL: 50 MHz -> 27 MHz (pixel, 720x576p), 135 MHz (TMDS DDR, 5 x pixel), 108 MHz (system / bus sampling),
+// 54 MHz (SDRAM).
+// All come from one VCO (1080 MHz), so they are phase related.
 module pll (
 	input  wire clk50,
 	output wire clk_pix,   // 27 MHz
 	output wire clk_tmds,  // 135 MHz
 	output wire clk_sys,   // 108 MHz
+	output wire clk_sdr,   // 54 MHz
 	output wire locked
 );
 
@@ -12,6 +14,7 @@ wire [4:0] clk;
 assign clk_pix  = clk[0];
 assign clk_tmds = clk[1];
 assign clk_sys  = clk[2];
+assign clk_sdr  = clk[3];
 
 altpll #(
 	.bandwidth_type          ("AUTO"),
@@ -27,6 +30,10 @@ altpll #(
 	.clk2_duty_cycle         (50),
 	.clk2_multiply_by        (54),
 	.clk2_phase_shift        ("0"),
+	.clk3_divide_by          (25),
+	.clk3_duty_cycle         (50),
+	.clk3_multiply_by        (27),
+	.clk3_phase_shift        ("0"),
 	.compensate_clock        ("CLK0"),
 	.inclk0_input_frequency  (20000),
 	.intended_device_family  ("Cyclone IV E"),
@@ -62,7 +69,7 @@ altpll #(
 	.port_clk0               ("PORT_USED"),
 	.port_clk1               ("PORT_USED"),
 	.port_clk2               ("PORT_USED"),
-	.port_clk3               ("PORT_UNUSED"),
+	.port_clk3               ("PORT_USED"),
 	.port_clk4               ("PORT_UNUSED"),
 	.port_clk5               ("PORT_UNUSED"),
 	.port_clkena0            ("PORT_UNUSED"),

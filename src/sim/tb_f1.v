@@ -2,18 +2,21 @@
 // Host: CLK 3.5 MHz + 50 ppm (genlock has to follow), ringing glitches on some CLK rises (as on the board),
 // /INT low for 32 T from T 0 (changes 20 ns after a CLK rise), Z80-like memory / IO write cycles.
 // Frame 0: border 7, Timex port #FF = +mode=N (0 standard, 1 screen 1, 2 hicolour, 6 hires 512, ink colour 3 in
-// D5..D3 for hires), both halves of page 5 (#4000-#5AFF, #6000-#7AFF) filled with patterns (a model copy kept).
-// Frame 1: border 2 from line 50 T 100, border 5 from line 290 T 60. The output frame showing host frame 1 is
-// written to out/f1_m<N>.ppm and checked: every paper pixel (expected from the model copy, independent of the
+// D5..D3 for hires; 16: #EFF7 = 1, 16 colours), both halves of page 5 (#4000-#5AFF, #6000-#7AFF) and for 16 colours
+// page 4 (through #C000, #7FFD = 4) filled with patterns (model copies kept), into frame 1.
+// Frame 2: border 2 from line 50 T 100, border 5 from line 290 T 60. The output frame showing host frame 2 is
+// written to out/f1_m<N>.ppm and checked (SDRAM: behavioural model, no late bytes, no lost writes): every paper pixel (expected from the model copy, independent of the
 // RTL), border colours, positions of the two border changes, genlock errors. +lock: genlock only, 8 frames.
 `timescale 1ns/1ps
 module tb_f1;
 
 integer errors = 0;
 
-reg clk_sys = 0, clk_pix = 0;
-always #4.6296 clk_sys = ~clk_sys;       // 108 MHz
-initial begin #1; forever #18.5185 clk_pix = ~clk_pix; end   // 27 MHz
+// clocks in exact ratios (as from one PLL): 108 / 54 / 27 MHz, rising edges aligned
+reg clk_sys = 0, clk_pix = 0, clk_sdr = 0;
+initial begin #4.630; forever begin clk_sys = 1; #4.630; clk_sys = 0; #4.630; end end
+initial begin #4.630; forever begin clk_sdr = 1; #9.260; clk_sdr = 0; #9.260; end end
+initial begin #4.630; forever begin clk_pix = 1; #18.520; clk_pix = 0; #18.520; end end
 
 // ---------------------------------------------------------------- host
 reg bus_clk = 0;
@@ -74,20 +77,29 @@ function [7:0] pat(input integer o);
 endfunction
 
 reg [7:0] m5 [0:16383];
+reg [7:0] m4 [0:16383];
+localparam CAP = 2;    // host frame shown in the captured output frame
 integer i;
 initial begin
 	if (!$value$plusargs("mode=%d", mode)) mode = 0;
-	for (i = 0; i < 16384; i = i + 1) m5[i] = 8'h00;
+	for (i = 0; i < 16384; i = i + 1) begin m5[i] = 8'h00; m4[i] = 8'hEE; end
 	wait_ft(0, 100);
 	io_write(16'h00FE, 8'd7);
 	io_write(16'h7FFD, 8'h00);
-	io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
+	if (mode == 16) io_write(16'hEFF7, 8'h01);
+	else io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
 	for (i = 0; i < 16'h1B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
 	for (i = 16'h2000; i < 16'h3B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
+	if (mode == 16) begin
+		io_write(16'h7FFD, 8'h04);
+		for (i = 0; i < 16'h1800; i = i + 1) begin m4[i] = 8'h5A ^ i[7:0] ^ i[12:5]; mem_write(16'hC000 + i, m4[i]); end
+		for (i = 16'h2000; i < 16'h3800; i = i + 1) begin m4[i] = 8'h96 ^ i[7:0] ^ i[11:4]; mem_write(16'hC000 + i, m4[i]); end
+		io_write(16'h7FFD, 8'h00);
+	end
 	$display("host: screen written by T %0d of frame %0d", tb_t, tb_frame);
-	wait_ft(1, 50 * 224 + 100);
+	wait_ft(CAP, 50 * 224 + 100);
 	io_write(16'h00FE, 8'd2);
-	wait_ft(1, 290 * 224 + 60);
+	wait_ft(CAP, 290 * 224 + 60);
 	io_write(16'h00FE, 8'd5);
 end
 
@@ -95,7 +107,15 @@ end
 wire [7:0] r, g, b;
 wire hs, vs, de, locked;
 wire [9:0] vh, vv;
-zx_core u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
+wire [7:0] dram_dq;
+wire [12:0] dram_a;
+wire [1:0] dram_ba;
+wire dram_dqm, dram_nras, dram_ncas, dram_nwe;
+sdram_model u_sdram (.clk(clk_sdr), .dq(dram_dq), .a(dram_a), .ba(dram_ba), .dqm(dram_dqm), .nras(dram_nras),
+	.ncas(dram_ncas), .nwe(dram_nwe));
+zx_core #(.SDRAM_INIT(800)) u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_sdr(clk_sdr),
+	.dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm), .dram_nras(dram_nras),
+	.dram_ncas(dram_ncas), .dram_nwe(dram_nwe), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
 	.bus_a(A), .bus_d(D), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nm1(nm1),
 	.bus_nreset(nreset), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
 	.dbg_h(vh), .dbg_v(vv), .dbg_locked(locked));
@@ -108,7 +128,7 @@ always @(posedge clk_pix) if (u_core.sync_ev)
 reg [23:0] img [0:720*576-1];
 integer cap = 0, n = 0, f;
 always @(posedge clk_pix) begin
-	if (cap == 0 && locked && tb_frame == 1 && vv == 0 && vh == 0) cap = 1;
+	if (cap == 0 && locked && tb_frame == CAP && vv == 0 && vh == 0) cap = 1;
 	if (cap == 1 && de) begin
 		img[n] = {r, g, b};
 		n = n + 1;
@@ -141,7 +161,15 @@ function [3:0] expect_px(input integer ln, input integer ox);
 	begin
 		col = ox / 16;
 		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
-		if (mode == 6) begin
+		if (mode == 16) begin
+			case ((ox / 2) % 8)
+				0, 1: pb = m4[po];
+				2, 3: pb = m5[po];
+				4, 5: pb = m4[16'h2000 + po];
+				default: pb = m5[16'h2000 + po];
+			endcase
+			expect_px = ((ox / 2) % 2) ? {pb[7], pb[5:3]} : {pb[6], pb[2:0]};
+		end else if (mode == 6) begin
 			hc = 3'd3;
 			pb = (ox % 16 < 8) ? m5[po] : m5[16'h2000 + po];
 			expect_px = pb[7 - ox % 8] ? {1'b1, hc} : {1'b1, ~hc};
@@ -161,7 +189,8 @@ integer x, y, ox, ln, bad;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
 	wait (cap == 2);
-	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" : "out/f1_m6.ppm", "w");
+	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
+		mode == 6 ? "out/f1_m6.ppm" : "out/f1_m16.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
 	for (i = 0; i < 720 * 576; i = i + 1) $fwrite(f, "%0d %0d %0d\n", img[i][23:16], img[i][15:8], img[i][7:0]);
 	$fclose(f);
@@ -172,7 +201,7 @@ initial if (!$test$plusargs("lock")) begin
 		for (ox = 0; ox < 512; ox = ox + 1) begin
 			ce = expect_px(ln, ox);
 			for (y = 0; y < 2; y = y + 1)
-				if (img[(2 * (48 + ln) + y) * 720 + 104 + ox] != zx_rgb(ce)) begin
+				if (img[(2 * (48 + ln) + y) * 720 + 104 + ox] !== zx_rgb(ce)) begin
 					if (bad < 5) $display("paper mismatch: line %0d x %0d got %h want %h", ln, ox,
 						img[(2 * (48 + ln) + y) * 720 + 104 + ox], zx_rgb(ce));
 					bad = bad + 1;
@@ -182,10 +211,10 @@ initial if (!$test$plusargs("lock")) begin
 	else $display("paper (mode %0d): all 512x192 output pixels right", mode);
 
 	// border colours (host line L -> output row 2 (L - 32))
-	if (img[2 * (40 - 32) * 720 + 10] != zx_rgb(4'd7)) begin errors = errors + 1; $display("FAIL: border line 40 not white"); end
-	if (img[2 * (60 - 32) * 720 + 10] != zx_rgb(4'd2)) begin errors = errors + 1; $display("FAIL: border line 60 not red"); end
-	if (img[2 * (280 - 32) * 720 + 700] != zx_rgb(4'd2)) begin errors = errors + 1; $display("FAIL: border line 280 not red"); end
-	if (img[2 * (300 - 32) * 720 + 10] != zx_rgb(4'd5)) begin errors = errors + 1; $display("FAIL: border line 300 not cyan"); end
+	if (img[2 * (40 - 32) * 720 + 10] !== zx_rgb(4'd7)) begin errors = errors + 1; $display("FAIL: border line 40 not white"); end
+	if (img[2 * (60 - 32) * 720 + 10] !== zx_rgb(4'd2)) begin errors = errors + 1; $display("FAIL: border line 60 not red"); end
+	if (img[2 * (280 - 32) * 720 + 700] !== zx_rgb(4'd2)) begin errors = errors + 1; $display("FAIL: border line 280 not red"); end
+	if (img[2 * (300 - 32) * 720 + 10] !== zx_rgb(4'd5)) begin errors = errors + 1; $display("FAIL: border line 300 not cyan"); end
 	// the border changes: OUT at T 100 / 60, /WR falls at T + 1; x = 4 (T - 42)
 	x = find_x(2 * (50 - 32), zx_rgb(4'd2));
 	$display("border change line 50 (OUT cycle from T 100): x %0d = T %0d", x, x / 4 + 42);
@@ -193,8 +222,14 @@ initial if (!$test$plusargs("lock")) begin
 	x = find_x(2 * (290 - 32), zx_rgb(4'd5));
 	$display("border change line 290 (OUT cycle from T 60): x %0d = T %0d", x, x / 4 + 42);
 	if (x < 4 * (60 + 1 - 42) || x > 4 * (60 + 4 - 42)) begin errors = errors + 1; $display("FAIL: border change line 290"); end
-	if (img[2 * (50 - 32) * 720 + 100] != zx_rgb(4'd7)) begin errors = errors + 1; $display("FAIL: line 50 start not white"); end
+	if (img[2 * (50 - 32) * 720 + 100] !== zx_rgb(4'd7)) begin errors = errors + 1; $display("FAIL: line 50 start not white"); end
 
+	$display("sdram: %0d reads, %0d writes, %0d refreshes, max refresh gap %0.0f ns, late groups %0d, lost writes %0d",
+		u_sdram.reads, u_sdram.writes, u_sdram.refs, u_sdram.max_gap, u_core.sd_late, u_core.sd_overflow);
+	if (u_sdram.errors) begin errors = errors + 1; $display("FAIL: sdram protocol"); end
+	if (u_core.sd_late != 0) begin errors = errors + 1; $display("FAIL: SDRAM bytes late"); end
+	if (u_core.sd_overflow) begin errors = errors + 1; $display("FAIL: shadow writes lost"); end
+	if (u_sdram.max_gap > 7800.0) begin errors = errors + 1; $display("FAIL: refresh gap"); end
 	if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 	$finish;
 end
@@ -206,6 +241,6 @@ initial if ($test$plusargs("lock")) begin
 	$finish;
 end
 
-initial if (!$test$plusargs("lock")) begin #60_000_000; $display("FAIL: timeout (cap %0d, locked %0d, frame %0d)", cap, locked, tb_frame); $finish; end
+initial if (!$test$plusargs("lock")) begin #90_000_000; $display("FAIL: timeout (cap %0d, locked %0d, frame %0d)", cap, locked, tb_frame); $finish; end
 
 endmodule

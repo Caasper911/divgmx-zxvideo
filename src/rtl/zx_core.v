@@ -2,10 +2,12 @@
 // line buffer, 720x576 output with genlock. Locked to a host: the ZX picture (host lines 32..319, each twice,
 // one host line behind); no host: the Ф0 test picture at 50 Hz.
 module zx_core #(
-	parameter FETCH_LEAD = 3
+	parameter FETCH_LEAD = 3,
+	parameter SDRAM_INIT = 8192    // power-up wait of the SDRAM in 54 MHz clocks (shorter in simulation)
 ) (
 	input  wire        clk_sys,      // 108 MHz
 	input  wire        clk_pix,      // 27 MHz, same PLL
+	input  wire        clk_sdr,      // 54 MHz, same PLL (DRAM_CLK made outside from it)
 	input  wire        bus_clk,
 	input  wire        bus_nint,
 	input  wire [15:0] bus_a,
@@ -21,6 +23,14 @@ module zx_core #(
 	output wire        hs,
 	output wire        vs,
 	output wire        de,
+	// SDRAM
+	inout  wire [7:0]  dram_dq,
+	output wire [12:0] dram_a,
+	output wire [1:0]  dram_ba,
+	output wire        dram_dqm,
+	output wire        dram_nras,
+	output wire        dram_ncas,
+	output wire        dram_nwe,
 	output wire [9:0]  dbg_h,
 	output wire [9:0]  dbg_v,
 	output wire        dbg_locked
@@ -36,10 +46,26 @@ wire vram_we;
 wire [14:0] vram_waddr, vram_raddr;
 wire [7:0] vram_wd, vram_rd;
 wire [2:0] border;
-wire [7:0] p7ffd, pff;
+wire [7:0] p7ffd, pff, peff7;
+wire sh_we;
+wire [16:0] sh_addr;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
 	.bus_nwr(bus_nwr), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
-	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .p7ffd(p7ffd), .pff(pff));
+	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .p7ffd(p7ffd), .pff(pff),
+	.peff7(peff7), .sh_we(sh_we), .sh_addr(sh_addr));
+
+// SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
+wire sd_rd, sd_done, sd_ready, sd_req, sd_we, sd_ack;
+wire [16:0] sd_raddr, sd_addr;
+wire [7:0] sd_rdata, sd_wdata, sd_q;
+wire [15:0] sd_late;
+wire sd_overflow;
+sdram_port u_sdp (.clk(clk_sys), .ready(sd_ready), .wr(sh_we), .wr_addr(sh_addr), .wr_data(vram_wd),
+	.rd(sd_rd), .rd_addr(sd_raddr), .rd_done(sd_done), .rd_data(sd_rdata), .overflow(sd_overflow),
+	.req(sd_req), .we(sd_we), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack), .rdata(sd_q));
+sdram_ctrl #(.INIT_WAIT(SDRAM_INIT)) u_sdc (.clk(clk_sdr), .req(sd_req), .we(sd_we), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack),
+	.rdata(sd_q), .ready(sd_ready), .dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm),
+	.dram_nras(dram_nras), .dram_ncas(dram_ncas), .dram_nwe(dram_nwe));
 
 zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd), .raddr(vram_raddr), .rdata(vram_rd));
 
@@ -47,7 +73,8 @@ wire lb_we;
 wire [10:0] lb_waddr;
 wire [3:0] lb_wd;
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]), .pff(pff),
+	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]), .pff(pff), .m16(peff7[0]),
+	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd));
 
 // genlock event: host line 33, T 0 (line 32 is complete in the line buffer)

@@ -6,7 +6,11 @@
 //   standard: A = pixels #0000, B = attribute #1800      screen 1: the same at #2000 / #3800
 //   hicolour: A = pixels #0000, B = attribute (8x1) at #2000 + the pixel address
 //   hires:    A = pixels #0000 (left 8 of 16), B = pixels #2000 (right 8); ink #FF D5..D3, paper = ~ink, bright
+//   16 colours (#EFF7 D0, over Timex): A = page 5 #0000, B = page 5 #2000 (BRAM), C = page 4 #0000,
+//            D = page 4 #2000 (SDRAM), all at the pixel address; T states 0..3 show C, A, D, B; a byte = two
+//            points: left D6 D2 D1 D0, right D7 D5 D4 D3 (I G R B); no FLASH. #7FFD D3: pages 7 / 6.
 // All offsets in the screen page (5, or 7 with #7FFD D3). The mode is taken at the fetch, kept with the group.
+// The SDRAM bytes are asked for at the fetch too; sd_late counts groups whose SDRAM bytes came too late.
 // Window (host coordinates, T 0 = frame start): lines VIS_V0..VIS_V0+287, T states VIS_H0..VIS_H0+179;
 // paper from line PAPER_V, T state PAPER_H (Pentagon: T 17988 = 80 x 224 + 68, checked on the board).
 // Line buffer entry: {bright, G, R, B}, address {line[0], x}.
@@ -25,6 +29,12 @@ module zx_render #(
 	input  wire [2:0]  border,
 	input  wire        scr,          // #7FFD D3: screen in page 7
 	input  wire [7:0]  pff,          // Timex port #FF
+	input  wire        m16,          // #EFF7 D0
+	output reg         sd_rd = 1'b0,
+	output reg  [16:0] sd_addr = 17'd0,
+	input  wire        sd_done,
+	input  wire [7:0]  sd_data,
+	output reg  [15:0] sd_late = 16'd0,
 	output reg  [14:0] vram_raddr = 15'd0,
 	input  wire [7:0]  vram_rdata,
 	output reg         lb_we = 1'b0,
@@ -33,13 +43,13 @@ module zx_render #(
 );
 
 localparam VIS_H1 = VIS_H0 + 180, VIS_V1 = VIS_V0 + 288;
-localparam M_STD = 2'd0, M_SCR1 = 2'd1, M_HICOL = 2'd2, M_HIRES = 2'd3;
+localparam M_STD = 3'd0, M_SCR1 = 3'd1, M_HICOL = 3'd2, M_HIRES = 3'd3, M_16C = 3'd4;
 
 reg [4:0] fcnt = 5'd0;
 always @(posedge clk) if (frame_tick) fcnt <= fcnt + 5'd1;
 wire flash = fcnt[4];
 
-wire [1:0] mode_now = pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
+wire [2:0] mode_now = m16 ? M_16C : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
 
 // ---------------------------------------------------------------- fetch
 wire [8:0] py = line - PAPER_V;
@@ -52,7 +62,7 @@ wire [9:0]  att_off = {py[7:3], fcol};                       // attribute, 0..#2
 
 reg [2:0] fst = 3'd0;
 reg [7:0] nxt_a = 8'd0, nxt_b = 8'd0;
-reg [1:0] nxt_m = 2'd0, fm = 2'd0;
+reg [2:0] nxt_m = 3'd0, fm = 3'd0;
 reg [14:0] b_addr = 15'd0;
 reg [2:0] nxt_hc = 3'd0, fhc = 3'd0;
 always @(posedge clk) begin
@@ -64,7 +74,7 @@ always @(posedge clk) begin
 			case (mode_now)
 				M_STD:   b_addr <= {scr, 4'b0110, att_off};
 				M_SCR1:  b_addr <= {scr, 4'b1110, att_off};
-				default: b_addr <= {scr, 1'b1, pix_off};       // hicolour attributes / hires right bytes
+				default: b_addr <= {scr, 1'b1, pix_off};       // hicolour attributes / hires right / 16c
 			endcase
 			fst <= 3'd1;
 		end
@@ -75,17 +85,46 @@ always @(posedge clk) begin
 	endcase
 end
 
+// SDRAM bytes C, D of a 16-colour group (page 4 / 6)
+reg [1:0] sst = 2'd0;
+reg [12:0] s_off = 13'd0;
+reg [7:0] nxt_c = 8'd0, nxt_d = 8'd0, sd_c = 8'd0;
+reg sd_busy = 1'b0;
+always @(posedge clk) begin
+	sd_rd <= 1'b0;
+	case (sst)
+		2'd0: if (t_tick && in_py && in_f && mode_now == M_16C) begin
+			s_off <= pix_off;
+			sd_addr <= {1'b1, scr, 1'b0, 1'b0, pix_off};    // page 4 / 6, #0000 + pixel address
+			sd_rd <= 1'b1; sd_busy <= 1'b1;
+			sst <= 2'd1;
+		end
+		2'd1: if (sd_done) begin
+			sd_c <= sd_data;
+			sd_addr <= {1'b1, scr, 1'b0, 1'b1, s_off};      // #2000 + pixel address
+			sd_rd <= 1'b1;
+			sst <= 2'd2;
+		end
+		default: if (sd_done) begin
+			nxt_c <= sd_c; nxt_d <= sd_data; sd_busy <= 1'b0;
+			sst <= 2'd0;
+		end
+	endcase
+end
+
 // ---------------------------------------------------------------- pixels
 wire vis = (line >= VIS_V0) && (line < VIS_V1) && (hpos >= VIS_H0) && (hpos < VIS_H1);
 wire [8:0] ph = hpos - PAPER_H;
 wire paper = in_py && (hpos >= PAPER_H) && (hpos < PAPER_H + 128);
 wire grp = (ph[1:0] == 2'd0);
-reg [7:0] cur_a = 8'd0, cur_b = 8'd0;
-reg [1:0] cur_m = 2'd0;
+reg [7:0] cur_a = 8'd0, cur_b = 8'd0, cur_c = 8'd0, cur_d = 8'd0;
+reg [2:0] cur_m = 3'd0;
 reg [2:0] cur_hc = 3'd0;
 wire [7:0] ga = grp ? nxt_a : cur_a;
 wire [7:0] gb = grp ? nxt_b : cur_b;
-wire [1:0] gm = grp ? nxt_m : cur_m;
+wire [7:0] gc = grp ? nxt_c : cur_c;
+wire [7:0] gd = grp ? nxt_d : cur_d;
+wire [2:0] gm = grp ? nxt_m : cur_m;
 wire [2:0] ghc = grp ? nxt_hc : cur_hc;
 
 // lo-res: 2 pixels of byte A at bit 2 * ph[1:0], colours from attribute B
@@ -99,6 +138,10 @@ wire [7:0] hb = ph[1] ? gb : ga;
 wire [3:0] hn = ph[0] ? hb[3:0] : hb[7:4];
 wire [3:0] hink = {1'b1, ghc};
 wire [3:0] hpap = {1'b1, ~ghc};
+// 16 colours: byte of this T state, two points
+wire [7:0] cb = (ph[1:0] == 2'd0) ? gc : (ph[1:0] == 2'd1) ? ga : (ph[1:0] == 2'd2) ? gd : gb;
+wire [3:0] c16l = {cb[6], cb[2:0]};
+wire [3:0] c16r = {cb[7], cb[5:3]};
 
 wire [8:0] hx = hpos - VIS_H0;
 wire [9:0] x0 = {hx[7:0], 2'b00};
@@ -111,9 +154,14 @@ reg lpar = 1'b0;
 always @(posedge clk) begin
 	lb_we <= 1'b0;
 	if (t_tick) begin
-		if (paper && grp) begin cur_a <= nxt_a; cur_b <= nxt_b; cur_m <= nxt_m; cur_hc <= nxt_hc; end
+		if (paper && grp) begin
+			cur_a <= nxt_a; cur_b <= nxt_b; cur_c <= nxt_c; cur_d <= nxt_d; cur_m <= nxt_m; cur_hc <= nxt_hc;
+			if (nxt_m == M_16C && sd_busy) sd_late <= sd_late + 16'd1;
+		end
 		if (vis) begin
-			if (paper && gm == M_HIRES)
+			if (paper && gm == M_16C)
+				cq <= {c16l, c16l, c16r, c16r};
+			else if (paper && gm == M_HIRES)
 				cq <= {hn[3] ? hink : hpap, hn[2] ? hink : hpap, hn[1] ? hink : hpap, hn[0] ? hink : hpap};
 			else if (paper)
 				cq <= {lp0 ? ink : pap, lp0 ? ink : pap, lp1 ? ink : pap, lp1 ? ink : pap};

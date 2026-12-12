@@ -30,6 +30,8 @@ set_global_assignment -name VERILOG_FILE rtl/bus/zx_sniff.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_vram.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_render.v
 set_global_assignment -name VERILOG_FILE rtl/video/line_buf.v
+set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_ctrl.v
+set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_port.v
 set_global_assignment -name SDC_FILE divgmx_zxvideo.sdc
 
 # Pins (from divgmx_basic; BUS_CLK and BUS_NBUSACK from the original DivGMX repo, schematic rev.A)
@@ -127,3 +129,12 @@ set_location_assignment PIN_115 -to I2C_SCL
 
 
 set_global_assignment -name LAST_QUARTUS_VERSION "13.0 SP1"
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to DRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to DRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_A[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_BA[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_DQM
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_NRAS
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_NCAS
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to DRAM_NWE

@@ -1,7 +1,7 @@
 #!/bin/sh
 # iverilog tests (msys2 ucrt64 iverilog). Usage: sh sim/run_sim.sh [f0|f1|all]   (from src/; default all)
 #   f0: unit tests (video timing, TMDS, probe), ~1.5 min
-#   f1: system test: Pentagon host model -> zx_core, modes 0 1 2 6 -> out/f1_m<N>.png, a few minutes
+#   f1: system test: Pentagon host model + SDRAM model -> zx_core, modes 0 1 2 6 16 -> out/f1_m<N>.png, a few minutes
 set -e
 cd "$(dirname "$0")"
 IV=/c/msys64/ucrt64/bin
@@ -14,19 +14,19 @@ if [ "$WHAT" = f0 ] || [ "$WHAT" = all ]; then
 	grep -q '^PASS' out/tb_f0.log
 fi
 if [ "$WHAT" = f1 ] || [ "$WHAT" = all ]; then
-	$IV/iverilog -g2005 -DSIM -o out/tb_f1.vvp tb_f1.v ../rtl/zx_core.v ../rtl/bus/zx_host.v \
+	$IV/iverilog -g2005 -DSIM -o out/tb_f1.vvp tb_f1.v sdram_model.v ../rtl/zx_core.v ../rtl/bus/zx_host.v \
 		../rtl/bus/zx_sniff.v ../rtl/video/zx_vram.v ../rtl/video/zx_render.v ../rtl/video/line_buf.v \
-		../rtl/video/video_timing.v ../rtl/video/test_pattern.v
-	# the four screen modes in parallel (~1.5 min each)
-	for m in 0 1 2 6; do
+		../rtl/video/video_timing.v ../rtl/video/test_pattern.v ../rtl/sdram/sdram_ctrl.v ../rtl/sdram/sdram_port.v
+	# the screen modes in parallel (~2 min each)
+	for m in 0 1 2 6 16; do
 		$IV/vvp -n out/tb_f1.vvp +mode=$m > out/tb_f1_m$m.log 2>&1 &
 	done
 	wait
 	ok=1
-	for m in 0 1 2 6; do
+	for m in 0 1 2 6 16; do
 		echo "== mode $m"; grep -v '^genlock\|^host' out/tb_f1_m$m.log
 		grep -q '^PASS' out/tb_f1_m$m.log || ok=0
-		powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w ppm2png.ps1)" \
+		[ -f out/f1_m$m.ppm ] && powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w ppm2png.ps1)" \
 			"$(cygpath -w out/f1_m$m.ppm)" "$(cygpath -w out/f1_m$m.png)" || true
 	done
 	[ $ok = 1 ]
