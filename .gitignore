@@ -8,3 +8,4 @@ src/sim/out/
 build/
 Python/
 python_install_*.log
+src/PLLJ_PLLSPE_INFO.txt
