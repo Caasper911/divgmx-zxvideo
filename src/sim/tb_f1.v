@@ -159,11 +159,12 @@ initial begin
 	if (mode == 200) begin gs = 1; mode = 0; end
 	if (mode == 300) begin ul = 1; mode = 0; end
 	opt_timex = (mode == 1 || mode == 2 || mode == 6);
+	// +mode=400: 512x192 colour (#EFF7 D1, blank flash = default Colour); 401: 512x192 mono (flash record)
 	opt_pal = !opt_timex;
 	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
-	exp_set = opt_timex ? 24'h000005 : osd ? 24'h002004 : 24'h000004;
+	exp_set = opt_timex ? 24'h000005 : osd ? 24'h002004 : (mode == 401) ? 24'h020004 : 24'h000004;
 	#1;
-	if (opt_timex || osd) begin
+	if (opt_timex || osd || mode == 401) begin
 		u_flash.mem[0] = 8'h5A; u_flash.mem[1] = 8'h56; u_flash.mem[2] = exp_set[7:0];
 		u_flash.mem[3] = exp_set[15:8]; u_flash.mem[4] = exp_set[23:16];
 		u_flash.mem[5] = exp_set[7:0] ^ exp_set[15:8] ^ exp_set[23:16] ^ 8'hA5;
@@ -176,6 +177,7 @@ initial begin
 	io_write(16'h00FE, 8'd7);
 	io_write(16'h7FFD, 8'h00);
 	if (mode == 16) io_write(16'hEFF7, 8'h01);
+	else if (mode == 400 || mode == 401) io_write(16'hEFF7, 8'h02);
 	else if (opt_timex) io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
 	if (opt_pal) begin
 		pal_write(12'h3C9); tpal[7] = 12'h3C9;            // border 7 on the output
@@ -277,7 +279,13 @@ function [3:0] expect_px(input integer ln, input integer ox);
 	begin
 		col = ox / 16;
 		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
-		if (mode == 16) begin
+		if (mode == 400 || mode == 401) begin
+			// 512: 16 points a cell, the first 8 from #0000 / attribute #1800, the next 8 from #2000 / #3800
+			pb = (ox % 16 < 8) ? m5[po] : m5[16'h2000 + po];
+			ab = (ox % 16 < 8) ? m5[16'h1800 + (ln / 8) * 32 + col] : m5[16'h3800 + (ln / 8) * 32 + col];
+			if (mode == 401) expect_px = pb[7 - ox % 8] ? 4'd7 : 4'd0;
+			else expect_px = pb[7 - ox % 8] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
+		end else if (mode == 16) begin
 			case ((ox / 2) % 8)
 				0, 1: pb = m4[po];
 				2, 3: pb = m5[po];
@@ -310,7 +318,8 @@ initial if (!$test$plusargs("lock")) begin
 	if (osd || gs || ul) cap_frame = 9999;
 	wait (!osd && !gs && !ul && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
-		mode == 6 ? "out/f1_m6.ppm" : "out/f1_m16.ppm", "w");
+		mode == 6 ? "out/f1_m6.ppm" : mode == 400 ? "out/f1_m400.ppm" : mode == 401 ? "out/f1_m401.ppm" :
+		"out/f1_m16.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
 	for (i = 0; i < 720 * 576; i = i + 1) $fwrite(f, "%0d %0d %0d\n", img[i][23:16], img[i][15:8], img[i][7:0]);
 	$fclose(f);
@@ -365,15 +374,15 @@ end
 reg [7:0] ofont [0:767];
 reg [7:0] otext [0:383];
 initial begin $readmemh("osd_font.hex", ofont); $readmemh("osd_text.hex", otext); end
-reg [63:0] tval [1:9];
+reg [63:0] tval [1:10];
 function [7:0] ochar(input integer row, input integer col);
 	reg [63:0] t;
 	begin
 		ochar = otext[row * 32 + col];
 		t = 64'h2020202020202020;
-		if (row >= 1 && row <= 9 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
-		if (row == 10 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
-		if (row == 10 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
+		if (row >= 1 && row <= 10 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
+		if (row == 11 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
+		if (row == 11 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
 	end
 endfunction
 
@@ -398,7 +407,7 @@ task osd_run;
 		// open
 		tkb = K_CS | K_SS | K_M; scan_ms(12.0); tkb = 0; scan_ms(0.5);
 		if (u_core.osd_on !== 1'b1) osd_fail("menu did not open");
-		press(K_6); press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
+		press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
 		press(K_6); press(K_8);                            // shift Y +1
 		press(K_6); press(K_8);                            // scanlines 25 % -> 50 %
 		press(K_6); press(K_ENT);                          // save
@@ -406,7 +415,7 @@ task osd_run;
 		$display("osd: sel %0d, settings %h, save state %0d; flash %h %h %h %h %h %h, %0d erases, %0d programs, %0d errors",
 			u_core.sel, u_core.set, u_core.sv_st, u_flash.mem[0], u_flash.mem[1], u_flash.mem[2], u_flash.mem[3],
 			u_flash.mem[4], u_flash.mem[5], u_flash.erases, u_flash.programs, u_flash.errors);
-		if (u_core.sel !== 4'd7) osd_fail("item not Save");
+		if (u_core.sel !== 4'd8) osd_fail("item not Save");
 		if (u_core.set !== 24'h004114) osd_fail("settings not 4114");
 		if (u_core.sv_st !== 2'd2) osd_fail("save not ok");
 		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h56 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
@@ -417,21 +426,21 @@ task osd_run;
 		cap_frame = tb_frame + 2;
 		wait (cap == 2);
 		save_ppm("out/f1_m100a.ppm");
-		tval[1] = "Palette "; tval[2] = "On      "; tval[3] = "Auto    "; tval[4] = "On      "; tval[5] = "+2      ";
-		tval[6] = "+1      "; tval[7] = "50%     "; tval[8] = "Saved   "; tval[9] = "        ";
+		tval[1] = "Palette "; tval[2] = "On      "; tval[3] = "Colour  "; tval[4] = "Auto    "; tval[5] = "On      ";
+		tval[6] = "+2      "; tval[7] = "+1      "; tval[8] = "50%     "; tval[9] = "Saved   "; tval[10] = "        ";
 		bad = 0; nchk = 0;
-		for (row = 0; row < 12; row = row + 1)
+		for (row = 0; row < 13; row = row + 1)
 			for (col = 0; col < 32; col = col + 1) begin
 				c8 = ochar(row, col);
 				for (ln2 = 0; ln2 < 8; ln2 = ln2 + 1)
 					for (px = 0; px < 8; px = px + 1) begin
 						bit2 = ofont[(c8 - 8'h20) * 8 + ln2][7 - px];
-						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 8) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
-							bit2 ? ((row >= 10) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
-						if (row == 0 || row == 8 || bit2)
+						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 9) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
+							bit2 ? ((row >= 11) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
+						if (row == 0 || row == 9 || bit2)
 							for (yy2 = 0; yy2 < 2; yy2 = yy2 + 1)
 								for (xx = 0; xx < 2; xx = xx + 1) begin
-									got = img[(192 + row * 16 + ln2 * 2 + yy2) * 720 + 104 + col * 16 + px * 2 + xx];
+									got = img[(184 + row * 16 + ln2 * 2 + yy2) * 720 + 104 + col * 16 + px * 2 + xx];
 									nchk = nchk + 1;
 									if (got !== want) begin
 										if (bad < 5) $display("osd mismatch: row %0d col %0d ln %0d px %0d: got %h want %h",

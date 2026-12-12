@@ -6,8 +6,8 @@
 // them; no reads for STALE_MS: all released (a program that stopped polling must not leave keys held).
 // Settings set[15:0]: [1:0] port #FF (0 palette, 1 Timex, 2 off), [2] 16 colours on, [7:3] shift X, [12:8] shift Y
 // (signed -8..+8), [14:13] scanlines (0 off, 1 25 %, 2 50 %), [15] noflic off (0 = Auto), [16] ULA+ off (0 = on),
-// [23:17] 0. Items: 0 port #FF, 1 16 colours, 2 noflic, 3 ULA+, 4 shift X, 5 shift Y, 6 scanlines, 7 save,
-// 8 defaults. Loaded from the flash at start (ld_ok), saved by
+// [18:17] 512x192 (0 colour, 1 mono, 2 off), [23:19] 0. Items: 0 port #FF, 1 16 colours, 2 512x192, 3 noflic,
+// 4 ULA+, 5 shift X, 6 shift Y, 7 scanlines, 8 save, 9 defaults. Loaded from the flash at start (ld_ok), saved by
 // the Save item (osd_flash).
 module osd_menu #(
 	parameter MS       = 108000,   // clk_sys clocks a millisecond
@@ -133,20 +133,22 @@ always @(posedge clk) begin
 	if (ld_done && ld_ok) set <= ld_set;
 	if (sv_done) sv_st <= sv_ok ? 2'd2 : 2'd3;
 	if (osd_on && ev != 3'd0) begin
-		if (ev == 3'd1) sel <= (sel == 4'd0) ? 4'd8 : sel - 4'd1;
-		if (ev == 3'd2) sel <= (sel == 4'd8) ? 4'd0 : sel + 4'd1;
+		if (ev == 3'd1) sel <= (sel == 4'd0) ? 4'd9 : sel - 4'd1;
+		if (ev == 3'd2) sel <= (sel == 4'd9) ? 4'd0 : sel + 4'd1;
 		if (inc || dec)
 			case (sel)
 				4'd0: set[1:0] <= inc ? ((ffm == 2'd2) ? 2'd0 : ffm + 2'd1) : ((ffm == 2'd0) ? 2'd2 : ffm - 2'd1);
 				4'd1: set[2] <= !set[2];
-				4'd2: set[15] <= !set[15];
-				4'd3: set[16] <= !set[16];
-				4'd4: if (inc && hsh != 5'sd8) set[7:3] <= hsh + 5'sd1;
+				4'd2: set[18:17] <= inc ? ((set[18:17] == 2'd2) ? 2'd0 : set[18:17] + 2'd1) :
+				                          ((set[18:17] == 2'd0) ? 2'd2 : set[18:17] - 2'd1);
+				4'd3: set[15] <= !set[15];
+				4'd4: set[16] <= !set[16];
+				4'd5: if (inc && hsh != 5'sd8) set[7:3] <= hsh + 5'sd1;
 				      else if (dec && hsh != -5'sd8) set[7:3] <= hsh - 5'sd1;
-				4'd5: if (inc && vsh != 5'sd8) set[12:8] <= vsh + 5'sd1;
+				4'd6: if (inc && vsh != 5'sd8) set[12:8] <= vsh + 5'sd1;
 				      else if (dec && vsh != -5'sd8) set[12:8] <= vsh - 5'sd1;
-				4'd6: set[14:13] <= inc ? ((scl == 2'd2) ? 2'd0 : scl + 2'd1) : ((scl == 2'd0) ? 2'd2 : scl - 2'd1);
-				4'd7: if (inc && !sv_busy) begin sv_start <= 1'b1; sv_st <= 2'd1; end
+				4'd7: set[14:13] <= inc ? ((scl == 2'd2) ? 2'd0 : scl + 2'd1) : ((scl == 2'd0) ? 2'd2 : scl - 2'd1);
+				4'd8: if (inc && !sv_busy) begin sv_start <= 1'b1; sv_st <= 2'd1; end
 				default: if (inc) set <= DEFAULTS;
 			endcase
 	end

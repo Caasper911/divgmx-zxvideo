@@ -17,6 +17,9 @@
 // Noflic (gigascreen): #7FFD D3 sampled at every frame start; changed in NF_ON frames in a row -> on, NF_OFF frames
 // without a change -> off (nofl_en = 0: never). While on, a group of the BRAM modes (not 16 colours) is fetched from
 // both screens (page 5 and page 7) and every point gets two indices; zx_core shows the mean of the two colours.
+// 512x192 (Pentagon, #EFF7 D1; m512): every 16 points two bytes: points #0000 with attribute #1800, then points
+// #2000 with attribute #3800 (the standard offsets); colour: ink / paper of each 8x8 cell (FLASH, BRIGHT, ULA+ as
+// usual), mono: white on black. 4 points a T state, like hires.
 // ULA+ (ulap): FLASH and BRIGHT of an attribute pick the CLUT (no blinking): ink = CLUT * 16 + INK, paper =
 // CLUT * 16 + 8 + PAPER; hires: ink 24 + #FF D5..D3, paper and border 24 + their inverse; border 8 + colour.
 // Line buffer entry: two 6-bit colour entries {screen 5 / the screen, screen 7 / the same} (zx_core looks them up:
@@ -37,6 +40,8 @@ module zx_render #(
 	input  wire        scr,          // #7FFD D3: screen in page 7
 	input  wire [7:0]  pff,          // Timex port #FF
 	input  wire        m16,          // #EFF7 D0
+	input  wire        m512,         // #EFF7 D1 (and allowed in the OSD)
+	input  wire        m512_mono,    // OSD: 512 mono
 	input  wire        ulap,         // ULA+ palette on
 	input  wire        nofl_en,      // OSD Noflic Auto
 	output wire        nofl_on,      // noflic now
@@ -54,7 +59,7 @@ module zx_render #(
 );
 
 localparam VIS_H1 = 224;
-localparam M_STD = 3'd0, M_SCR1 = 3'd1, M_HICOL = 3'd2, M_HIRES = 3'd3, M_16C = 3'd4;
+localparam M_STD = 3'd0, M_SCR1 = 3'd1, M_HICOL = 3'd2, M_HIRES = 3'd3, M_16C = 3'd4, M_512 = 3'd5;
 
 reg [4:0] fcnt = 5'd0;
 always @(posedge clk) if (frame_tick) fcnt <= fcnt + 5'd1;
@@ -78,7 +83,7 @@ always @(posedge clk) if (frame_tick) begin
 end
 assign nofl_on = nofl_en && nf_det;
 
-wire [2:0] mode_now = m16 ? M_16C : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
+wire [2:0] mode_now = m16 ? M_16C : m512 ? M_512 : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
 
 // ---------------------------------------------------------------- fetch
 wire [8:0] py = line - PAPER_V;
@@ -94,8 +99,9 @@ reg [7:0] nxt_a = 8'd0, nxt_b = 8'd0, nxt_a2 = 8'd0, nxt_b2 = 8'd0, f_a = 8'd0, 
 reg [2:0] nxt_m = 3'd0, fm = 3'd0;
 reg [13:0] a_off = 14'd0, b_off = 14'd0;
 reg [2:0] nxt_hc = 3'd0, fhc = 3'd0;
-reg nxt_nf = 1'b0, fnf = 1'b0;
-wire nf_now = nofl_on && mode_now != M_16C;
+reg nxt_nf = 1'b0, fnf = 1'b0, fd = 1'b0;
+reg [14:0] a2_addr = 15'd0, b2_addr = 15'd0;
+wire nf_now = nofl_on && mode_now != M_16C && mode_now != M_512;
 // BRAM read: address set in state k, data taken in state k + 3. Noflic: A, B from page 5, then A2, B2 from page 7
 always @(posedge clk) begin
 	case (fst)
@@ -103,21 +109,25 @@ always @(posedge clk) begin
 			fm <= mode_now;
 			fhc <= pff[5:3];
 			fnf <= nf_now;
+			fd <= nf_now || mode_now == M_512;                 // four bytes: noflic or 512
+			a2_addr <= nf_now ? {1'b1, (mode_now == M_SCR1), pix_off} : {scr, 1'b1, pix_off};
+			b2_addr <= nf_now ? {1'b1, (mode_now == M_STD) ? {4'b0110, att_off} : (mode_now == M_SCR1) ?
+				{4'b1110, att_off} : {1'b1, pix_off}} : {scr, 4'b1110, att_off};
 			a_off <= {(mode_now == M_SCR1), pix_off};
 			vram_raddr <= {nf_now ? 1'b0 : scr, (mode_now == M_SCR1), pix_off};
 			case (mode_now)
-				M_STD:   b_off <= {4'b0110, att_off};
+				M_STD, M_512: b_off <= {4'b0110, att_off};
 				M_SCR1:  b_off <= {4'b1110, att_off};
 				default: b_off <= {1'b1, pix_off};             // hicolour attributes / hires right / 16c
 			endcase
 			fst <= 3'd1;
 		end
 		3'd1: begin vram_raddr <= {fnf ? 1'b0 : scr, b_off}; fst <= 3'd2; end
-		3'd2: begin vram_raddr <= {1'b1, a_off}; fst <= 3'd3; end
-		3'd3: begin f_a <= vram_rdata; vram_raddr <= {1'b1, b_off}; fst <= 3'd4; end
+		3'd2: begin vram_raddr <= a2_addr; fst <= 3'd3; end
+		3'd3: begin f_a <= vram_rdata; vram_raddr <= b2_addr; fst <= 3'd4; end
 		3'd4: begin
 			f_b <= vram_rdata;
-			if (fnf) fst <= 3'd5;
+			if (fd) fst <= 3'd5;
 			else begin
 				nxt_a <= f_a; nxt_b <= vram_rdata; nxt_a2 <= f_a; nxt_b2 <= vram_rdata;
 				nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= 1'b0; fst <= 3'd0;
@@ -126,7 +136,7 @@ always @(posedge clk) begin
 		3'd5: begin nxt_a2 <= vram_rdata; fst <= 3'd6; end
 		default: begin
 			nxt_a <= f_a; nxt_b <= f_b; nxt_b2 <= vram_rdata;
-			nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= 1'b1; fst <= 3'd0;
+			nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= fnf; fst <= 3'd0;
 		end
 	endcase
 end
@@ -203,6 +213,13 @@ wire [5:0] hpap = ulap ? {3'b011, ~ghc} : {3'b001, ~ghc};
 wire [7:0] cb = (ph[1:0] == 2'd0) ? gc : (ph[1:0] == 2'd1) ? ga : (ph[1:0] == 2'd2) ? gd : gb;
 wire [5:0] c16l = {2'b00, cb[6], cb[2:0]};
 wire [5:0] c16r = {2'b00, cb[7], cb[5:3]};
+// 512: byte and attribute of this T state (T 0, 1: the first pair, T 2, 3: the second), 4 points
+wire [7:0] f5b = ph[1] ? ga2 : ga;
+wire [7:0] f5a = ph[1] ? gb2 : gb;
+wire [3:0] f5n = (ph[0] ? f5b[3:0] : f5b[7:4]) ^ {4{f5a[7] & fl & !m512_mono}};
+wire [5:0] f5i = m512_mono ? 6'd7 : inkc(f5a);
+wire [5:0] f5p = m512_mono ? 6'd0 : papc(f5a);
+wire [23:0] q512 = {f5n[3] ? f5i : f5p, f5n[2] ? f5i : f5p, f5n[1] ? f5i : f5p, f5n[0] ? f5i : f5p};
 // border: ULA+ = paper of CLUT 0 (hires: the hires paper), else the port colour (bright with #F6)
 wire [5:0] bord = !ulap ? {2'b00, border_bri, border} : (mode_now == M_HIRES) ? {3'b011, ~pff[5:3]} :
 	{3'b001, border};
@@ -212,7 +229,9 @@ wire [9:0] x0 = {hx[7:0], 2'b00};
 
 reg [23:0] cq_n, cq2_n;          // the 4 colours of this T state (screen 5 / the screen, screen 7 / the same)
 always @* begin
-	if (paper && gm == M_16C)
+	if (paper && gm == M_512)
+		cq2_n = q512;
+	else if (paper && gm == M_16C)
 		cq2_n = {c16l, c16l, c16r, c16r};
 	else if (paper && gm == M_HIRES)
 		cq2_n = {hn2[3] ? hink : hpap, hn2[2] ? hink : hpap, hn2[1] ? hink : hpap, hn2[0] ? hink : hpap};
@@ -222,7 +241,9 @@ always @* begin
 		cq2_n = {4{bord}};
 end
 always @* begin
-	if (paper && gm == M_16C)
+	if (paper && gm == M_512)
+		cq_n = q512;
+	else if (paper && gm == M_16C)
 		cq_n = {c16l, c16l, c16r, c16r};
 	else if (paper && gm == M_HIRES)
 		cq_n = {hn[3] ? hink : hpap, hn[2] ? hink : hpap, hn[1] ? hink : hpap, hn[0] ? hink : hpap};

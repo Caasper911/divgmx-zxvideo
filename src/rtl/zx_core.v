@@ -93,10 +93,12 @@ wire opt_timex = (set[1:0] == 2'd1);
 wire opt_m16 = set[2];
 wire opt_nofl = !set[15];
 wire ulap = ulap_on && !set[16];         // ULA+ palette in use
+wire opt_512 = (set[18:17] != 2'd2);     // 512x192 allowed (0 colour, 1 mono, 2 off)
+wire m512 = opt_512 && peff7[1] && !(opt_m16 && peff7[0]);
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row
-wire [2:0] mode = (opt_m16 && peff7[0]) ? 3'd4 : nofl_on ? 3'd5 : ulap ? 3'd6 : !opt_timex ? 3'd0 : pff[2] ? 3'd3 : pff[1] ? 3'd2 :
+wire [2:0] mode = (opt_m16 && peff7[0]) ? 3'd4 : m512 ? 3'd7 : nofl_on ? 3'd5 : ulap ? 3'd6 : !opt_timex ? 3'd0 : pff[2] ? 3'd3 : pff[1] ? 3'd2 :
 	pff[0] ? 3'd1 : 3'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
@@ -124,7 +126,7 @@ wire [11:0] lb_c1 = ulap ? uc1 : pc1, lb_c2 = ulap ? uc2 : pc2;
 wire [14:0] lb_rgb = {{1'b0, lb_c1[11:8]} + {1'b0, lb_c2[11:8]}, {1'b0, lb_c1[7:4]} + {1'b0, lb_c2[7:4]},
 	{1'b0, lb_c1[3:0]} + {1'b0, lb_c2[3:0]}};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .m512(m512), .m512_mono(set[17]), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
 	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
