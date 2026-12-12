@@ -95,6 +95,8 @@ wire opt_nofl = !set[15];
 wire ulap = ulap_on && !set[16];         // ULA+ palette in use
 wire opt_512 = (set[18:17] != 2'd2);     // 512x192 allowed (0 colour, 1 mono, 2 off)
 wire m512 = opt_512 && peff7[1] && !(opt_m16 && peff7[0]);
+wire mc8 = peff7[5];                     // multicolour 8x1 (16C and 512 come first in the renderer)
+wire opt_fc = set[19];                   // FlashColor
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row
@@ -118,15 +120,30 @@ zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd)
 
 wire lb_we;
 wire [10:0] lb_waddr;
-wire [11:0] lb_wd;
+wire [12:0] lb_wd;
 wire [3:0] idx_out;
 wire [11:0] pc1, pc2, uc1, uc2;
 wire [11:0] lb_c1 = ulap ? uc1 : pc1, lb_c2 = ulap ? uc2 : pc2;
-// the two colours of a point summed per channel (equal without noflic): levels 0..30
-wire [14:0] lb_rgb = {{1'b0, lb_c1[11:8]} + {1'b0, lb_c2[11:8]}, {1'b0, lb_c1[7:4]} + {1'b0, lb_c2[7:4]},
-	{1'b0, lb_c1[3:0]} + {1'b0, lb_c2[3:0]}};
+// the two colours of a point summed per channel (equal without noflic): levels 0..30; a FlashColor point
+// (lb_wd[12]): (INK + 3 PAPER) / 2, the same scale
+function [4:0] csum(input [3:0] a, input [3:0] b, input m);
+	reg [5:0] t;
+	begin
+		t = {2'b00, a} + {1'b0, b, 1'b0} + {2'b00, b} + 6'd1;
+		csum = m ? t[5:1] : {1'b0, a} + {1'b0, b};
+	end
+endfunction
+// one pipeline stage after the palette reads (108 MHz): the line buffer write follows one clock later
+reg lb_we1 = 1'b0, mix1 = 1'b0;
+reg [10:0] lb_waddr1 = 11'd0;
+reg [11:0] c1q = 12'd0, c2q = 12'd0;
+always @(posedge clk_sys) begin
+	lb_we1 <= lb_we; lb_waddr1 <= lb_waddr; c1q <= lb_c1; c2q <= lb_c2; mix1 <= lb_wd[12];
+end
+wire [14:0] lb_rgb = {csum(c1q[11:8], c2q[11:8], mix1), csum(c1q[7:4], c2q[7:4], mix1),
+	csum(c1q[3:0], c2q[3:0], mix1)};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .m512(m512), .m512_mono(set[17]), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .m512(m512), .m512_mono(set[17]), .mc8(mc8), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
 	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
@@ -185,7 +202,7 @@ wire [1:0] p_scl = p_set[14:13];
 // x = h + 24 - 2 * shift X (the buffer starts at T 36)
 wire [14:0] lb_q;
 wire [9:0] lb_x = h + 10'd24 - {{4{p_hsh[4]}}, p_hsh, 1'b0};
-line_buf u_lb (.wclk(clk_sys), .we(lb_we), .waddr(lb_waddr), .wdata(lb_rgb),
+line_buf u_lb (.wclk(clk_sys), .we(lb_we1), .waddr(lb_waddr1), .wdata(lb_rgb),
 	.rclk(clk_pix), .raddr({v[1] ^ p_vsh[0], lb_x}), .rdata(lb_q));
 
 wire [7:0] tr, tg, tb;

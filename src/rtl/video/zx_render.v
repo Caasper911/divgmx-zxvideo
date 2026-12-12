@@ -20,6 +20,10 @@
 // 512x192 (Pentagon, #EFF7 D1; m512): every 16 points two bytes: points #0000 with attribute #1800, then points
 // #2000 with attribute #3800 (the standard offsets); colour: ink / paper of each 8x8 cell (FLASH, BRIGHT, ULA+ as
 // usual), mono: white on black. 4 points a T state, like hires.
+// Multicolour 8x1 (Pentagon 1024SL / 4096, #EFF7 D5; mc8): the Timex hicolour layout (attribute at #2000 + the
+// pixel address).
+// FlashColor (fc_en, not with ULA+): a cell with attribute bit 7 does not blink: its PAPER points are black, its INK
+// points the mix 1/4 INK + 3/4 PAPER (Pentagon 4096): the point goes out as {mix, INK, PAPER}.
 // ULA+ (ulap): FLASH and BRIGHT of an attribute pick the CLUT (no blinking): ink = CLUT * 16 + INK, paper =
 // CLUT * 16 + 8 + PAPER; hires: ink 24 + #FF D5..D3, paper and border 24 + their inverse; border 8 + colour.
 // Line buffer entry: two 6-bit colour entries {screen 5 / the screen, screen 7 / the same} (zx_core looks them up:
@@ -42,6 +46,8 @@ module zx_render #(
 	input  wire        m16,          // #EFF7 D0
 	input  wire        m512,         // #EFF7 D1 (and allowed in the OSD)
 	input  wire        m512_mono,    // OSD: 512 mono
+	input  wire        mc8,          // #EFF7 D5: multicolour 8x1
+	input  wire        fc_en,        // OSD: FlashColor
 	input  wire        ulap,         // ULA+ palette on
 	input  wire        nofl_en,      // OSD Noflic Auto
 	output wire        nofl_on,      // noflic now
@@ -54,7 +60,7 @@ module zx_render #(
 	input  wire [7:0]  vram_rdata,
 	output reg         lb_we = 1'b0,
 	output reg  [10:0] lb_addr = 11'd0,
-	output reg  [11:0] lb_data = 12'd0,
+	output reg  [12:0] lb_data = 13'd0,  // {FlashColor mix, entry 1, entry 2}
 	output reg  [3:0]  idx_out = 4'd0     // colour on the output now (first point of this T state): palette writes
 );
 
@@ -83,7 +89,7 @@ always @(posedge clk) if (frame_tick) begin
 end
 assign nofl_on = nofl_en && nf_det;
 
-wire [2:0] mode_now = m16 ? M_16C : m512 ? M_512 : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
+wire [2:0] mode_now = m16 ? M_16C : m512 ? M_512 : mc8 ? M_HICOL : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
 
 // ---------------------------------------------------------------- fetch
 wire [8:0] py = line - PAPER_V;
@@ -187,7 +193,8 @@ wire [2:0] ghc = grp ? nxt_hc : cur_hc;
 
 // lo-res: 2 pixels of byte A at bit 2 * ph[1:0], colours from attribute B
 wire [2:0] bi = {ph[1:0], 1'b0};
-wire fl = flash && !ulap;
+wire fca = fc_en && !ulap;                          // FlashColor in effect
+wire fl = flash && !ulap && !fca;
 wire lp0 = ga[3'd7 - bi] ^ (gb[7] & fl);
 wire lp1 = ga[3'd6 - bi] ^ (gb[7] & fl);
 function [5:0] inkc(input [7:0] at);                // colour entries of an attribute
@@ -228,8 +235,16 @@ wire [8:0] hx = hpos - VIS_H0;
 wire [9:0] x0 = {hx[7:0], 2'b00};
 
 reg [23:0] cq_n, cq2_n;          // the 4 colours of this T state (screen 5 / the screen, screen 7 / the same)
+// FlashColor: attribute and points of this T state (lo-res modes and 512 colour)
+wire [7:0] fc_at = (gm == M_512) ? f5a : gb;
+wire [3:0] fc_pt = (gm == M_512) ? f5n : {lp0, lp0, lp1, lp1};
+wire fc_cell = paper && fca && fc_at[7] && gm != M_16C && gm != M_HIRES && !(gm == M_512 && m512_mono);
+wire [5:0] fc_i = inkc(fc_at), fc_p = papc(fc_at);
+wire [3:0] mq_n = fc_cell ? fc_pt : 4'd0;           // points to mix
 always @* begin
-	if (paper && gm == M_512)
+	if (fc_cell)
+		cq2_n = {fc_pt[3] ? fc_p : 6'd0, fc_pt[2] ? fc_p : 6'd0, fc_pt[1] ? fc_p : 6'd0, fc_pt[0] ? fc_p : 6'd0};
+	else if (paper && gm == M_512)
 		cq2_n = q512;
 	else if (paper && gm == M_16C)
 		cq2_n = {c16l, c16l, c16r, c16r};
@@ -241,7 +256,9 @@ always @* begin
 		cq2_n = {4{bord}};
 end
 always @* begin
-	if (paper && gm == M_512)
+	if (fc_cell)
+		cq_n = {fc_pt[3] ? fc_i : 6'd0, fc_pt[2] ? fc_i : 6'd0, fc_pt[1] ? fc_i : 6'd0, fc_pt[0] ? fc_i : 6'd0};
+	else if (paper && gm == M_512)
 		cq_n = q512;
 	else if (paper && gm == M_16C)
 		cq_n = {c16l, c16l, c16r, c16r};
@@ -255,6 +272,7 @@ end
 
 reg [2:0] wcnt = 3'd0;
 reg [23:0] cq = 24'd0, cq2 = 24'd0;   // 4 colours, first in [23:18]
+reg [3:0] mq = 4'd0;                   // FlashColor mix of the 4 points, first in [3]
 reg [9:0] xb = 10'd0;
 reg lpar = 1'b0;
 
@@ -270,6 +288,7 @@ always @(posedge clk) begin
 		if (vis) begin
 			cq <= cq_n;
 			cq2 <= cq2_n;
+			mq <= mq_n;
 			xb <= x0;
 			lpar <= line[0];
 			wcnt <= 3'd4;
@@ -278,7 +297,8 @@ always @(posedge clk) begin
 		wcnt <= wcnt - 3'd1;
 		lb_we <= 1'b1;
 		lb_addr <= {lpar, xb + (3'd4 - wcnt)};
-		lb_data <= {cq[23:18], cq2[23:18]};
+		lb_data <= {mq[3], cq[23:18], cq2[23:18]};
+		mq <= {mq[2:0], 1'b0};
 		cq <= {cq[17:0], 6'd0};
 		cq2 <= {cq2[17:0], 6'd0};
 	end
