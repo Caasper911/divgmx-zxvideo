@@ -3,7 +3,10 @@
 // are long valid by then (Z80 /WR low ~1.5 T = 430 ns at 3.5 MHz, ~100 ns at 14 MHz).
 // Memory writes into pages 5 / 7 go to the video RAM: #4000-#7FFF = page 5, #C000-#FFFF = page #7FFD D2..D0.
 // Ports (Pentagon 128 decoding): #FE (A0 = 0): border D2..D0; #7FFD (A15 = 0, A1 = 0): paging, D5 locks it;
-// Timex #FF (A7..A0 = #FF): screen mode; #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET.
+// #xxFF (A7..A0 = #FF, not in TR-DOS: the system port of the VG93 there): Timex screen mode (when timex_en) and
+// the palette write (Pentagon 4096 without #FF37: always; data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15,
+// B: D0 D5 A8 A13}, the high bit first); #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET.
+// TR-DOS (as the Pentagon): on by an M1 fetch from #3Dxx with ROM 48 (#7FFD D4), off by an M1 fetch from #4000+.
 // Every RAM write (#4000-#FFFF) also goes out as a shadow write {page, offset} for the SDRAM.
 module zx_sniff #(
 	parameter FILT = 4
@@ -16,6 +19,7 @@ module zx_sniff #(
 	input  wire        bus_nwr,
 	input  wire        bus_nm1,
 	input  wire        bus_nreset,
+	input  wire        timex_en,     // OSD: Timex port #FF on
 	// video RAM write port: {page 7, offset 13..0}
 	output reg         vram_we = 1'b0,
 	output reg  [14:0] vram_addr = 15'd0,
@@ -25,6 +29,11 @@ module zx_sniff #(
 	output reg  [7:0]  p7ffd = 8'd0,
 	output reg  [7:0]  pff = 8'd0,
 	output reg  [7:0]  peff7 = 8'd0,
+	output reg         dos = 1'b0,
+	output wire        host_reset,
+	// palette write (the entry is the colour on the output, chosen by the renderer)
+	output reg         pal_we = 1'b0,
+	output reg  [11:0] pal_d = 12'd0,
 	// shadow of the whole RAM (SDRAM): {page 2..0, offset 13..0}
 	output reg         sh_we = 1'b0,
 	output reg  [16:0] sh_addr = 17'd0
@@ -53,17 +62,36 @@ always @(posedge clk) begin
 end
 wire strobe = (wr_cnt == FILT);
 
+// M1 opcode fetch (M1 with MREQ; M1 with IORQ is the interrupt acknowledge)
+reg [3:0] f_cnt = 4'd0;
+always @(posedge clk) begin
+	if (m1 && mreq) begin
+		if (f_cnt != 4'd15) f_cnt <= f_cnt + 4'd1;
+	end else
+		f_cnt <= 4'd0;
+end
+wire fetch = (f_cnt == FILT);
+
 reg [3:0] rst_cnt = 4'd0;
 wire reset = (rst_cnt == 4'd15);
+assign host_reset = reset;
 
 always @(posedge clk) begin
 	vram_we <= 1'b0;
 	sh_we <= 1'b0;
+	pal_we <= 1'b0;
 	if (!rst_s[1]) begin if (rst_cnt != 4'd15) rst_cnt <= rst_cnt + 4'd1; end else rst_cnt <= 4'd0;
 	if (reset) begin
 		p7ffd <= 8'd0;
 		pff <= 8'd0;
 		peff7 <= 8'd0;
+		dos <= 1'b0;
+	end
+	else if (fetch) begin
+		if (a2[15:14] != 2'b00)
+			dos <= 1'b0;
+		else if (a2[13:8] == 6'h3D && p7ffd[4])
+			dos <= 1'b1;
 	end
 	else if (strobe) begin
 		if (mreq) begin
@@ -80,7 +108,11 @@ always @(posedge clk) begin
 		end else if (iorq && !m1) begin
 			if (!a2[0]) border <= d2[2:0];
 			if (!a2[15] && !a2[1] && !p7ffd[5]) p7ffd <= d2;
-			if (a2[7:0] == 8'hFF) pff <= d2;
+			if (a2[7:0] == 8'hFF && !dos) begin
+				if (timex_en) pff <= d2;
+				pal_we <= 1'b1;
+				pal_d <= ~{d2[1], d2[6], a2[9], a2[14], d2[4], d2[7], a2[12], a2[15], d2[0], d2[5], a2[8], a2[13]};
+			end
 			if (a2 == 16'hEFF7) peff7 <= d2;
 		end
 	end

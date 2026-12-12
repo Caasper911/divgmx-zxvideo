@@ -89,6 +89,7 @@ zx_core u_core (
 	.dram_ncas(DRAM_NCAS), .dram_nwe(DRAM_NWE),
 	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
 	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET),
+	.opt_pal(1'b1), .opt_timex(1'b0),   // OSD stubs: palette on, Timex off (#xxFF writes the palette)
 	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .dbg_h(), .dbg_v(), .dbg_locked()
 );
 

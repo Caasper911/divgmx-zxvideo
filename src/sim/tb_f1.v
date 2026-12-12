@@ -7,6 +7,10 @@
 // Frame 2: border 2 from line 50 T 100, border 5 from line 290 T 60. The output frame showing host frame 2 is
 // written to out/f1_m<N>.ppm and checked (SDRAM: behavioural model, no late bytes, no lost writes): every paper pixel (expected from the model copy, independent of the
 // RTL), border colours, positions of the two border changes, genlock errors. +lock: genlock only, 8 frames.
+// Settings: modes 1 2 6 run with Timex on and the palette off; modes 0 and 16 with the palette on, Timex off, and
+// write the palette (#xxFF, the entry of the border colour) in frame 0: entries 7 and 1 (paper colours), entry 2
+// in frame CAP before the border turns red (checked from the change on), and an #xxFF write in TR-DOS (M1 fetch
+// from #3Dxx with ROM 48), which has to be ignored. Expected colours come from a palette model.
 `timescale 1ns/1ps
 module tb_f1;
 
@@ -50,6 +54,15 @@ task mem_write(input [15:0] a, input [7:0] d);
 	end
 endtask
 
+task m1_fetch(input [15:0] a);
+	begin
+		tick; A = a; nm1 = 0;              // T1
+		@(negedge bus_clk); nmreq = 0;
+		tick;                              // T2
+		@(posedge bus_clk); #1 nmreq = 1; nm1 = 1;   // T3: refresh
+	end
+endtask
+
 task io_write(input [15:0] a, input [7:0] d);
 	begin
 		tick; A = a;                       // T1
@@ -62,6 +75,17 @@ endtask
 
 // patterns: offset o of page 5 (0..#3FFF); attribute-like bytes never flash
 integer mode = 0;
+reg opt_pal = 0, opt_timex = 0;
+reg [11:0] tpal [0:15];         // palette model {R, G, B}
+// #xxFF write giving the palette entry the colour c (data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15, B: D0 D5 A8 A13})
+task pal_write(input [11:0] c);
+	reg [11:0] n;
+	begin
+		n = ~c;
+		io_write({n[4], n[8], n[0], n[5], 1'b0, 1'b1, n[9], n[1], 8'hFF},
+			{n[6], n[10], n[2], n[7], 1'b0, 1'b0, n[11], n[3]});
+	end
+endtask
 function [7:0] pat(input integer o);
 	integer c, k;
 	reg [2:0] ink;
@@ -82,12 +106,28 @@ localparam CAP = 2;    // host frame shown in the captured output frame
 integer i;
 initial begin
 	if (!$value$plusargs("mode=%d", mode)) mode = 0;
+	opt_timex = (mode == 1 || mode == 2 || mode == 6);
+	opt_pal = !opt_timex;
+	for (i = 0; i < 16; i = i + 1)
+		tpal[i] = {i[1] ? (i[3] ? 4'd15 : 4'd10) : 4'd0, i[2] ? (i[3] ? 4'd15 : 4'd10) : 4'd0,
+			i[0] ? (i[3] ? 4'd15 : 4'd10) : 4'd0};
 	for (i = 0; i < 16384; i = i + 1) begin m5[i] = 8'h00; m4[i] = 8'hEE; end
 	wait_ft(0, 100);
 	io_write(16'h00FE, 8'd7);
 	io_write(16'h7FFD, 8'h00);
 	if (mode == 16) io_write(16'hEFF7, 8'h01);
-	else io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
+	else if (opt_timex) io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
+	if (opt_pal) begin
+		pal_write(12'h3C9); tpal[7] = 12'h3C9;            // border 7 on the output
+		io_write(16'h00FE, 8'd1);
+		pal_write(12'hE52); tpal[1] = 12'hE52;
+		io_write(16'h7FFD, 8'h10);                         // ROM 48, TR-DOS entry, #xxFF ignored, back
+		m1_fetch(16'h3D2F);
+		pal_write(12'h000);
+		m1_fetch(16'h8000);
+		io_write(16'h7FFD, 8'h00);
+		io_write(16'h00FE, 8'd7);
+	end
 	for (i = 0; i < 16'h1B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
 	for (i = 16'h2000; i < 16'h3B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
 	if (mode == 16) begin
@@ -97,8 +137,15 @@ initial begin
 		io_write(16'h7FFD, 8'h00);
 	end
 	$display("host: screen written by T %0d of frame %0d", tb_t, tb_frame);
+	if (opt_pal) begin
+		wait_ft(CAP, 50 * 224 + 20);
+		io_write(16'h00FE, 8'd2);
+		pal_write(12'h7AF);                                // border 2: entry 2 from T ~31 on
+		io_write(16'h00FE, 8'd7);
+	end
 	wait_ft(CAP, 50 * 224 + 100);
 	io_write(16'h00FE, 8'd2);
+	if (opt_pal) tpal[2] = 12'h7AF;
 	wait_ft(CAP, 290 * 224 + 60);
 	io_write(16'h00FE, 8'd5);
 end
@@ -117,7 +164,7 @@ zx_core #(.SDRAM_INIT(800)) u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_s
 	.dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm), .dram_nras(dram_nras),
 	.dram_ncas(dram_ncas), .dram_nwe(dram_nwe), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
 	.bus_a(A), .bus_d(D), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nm1(nm1),
-	.bus_nreset(nreset), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
+	.bus_nreset(nreset), .opt_pal(opt_pal), .opt_timex(opt_timex), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
 	.dbg_h(vh), .dbg_v(vv), .dbg_locked(locked));
 
 always @(posedge clk_pix) if (u_core.sync_ev)
@@ -137,10 +184,10 @@ always @(posedge clk_pix) begin
 end
 
 function [23:0] zx_rgb(input [3:0] c);
-	reg [7:0] l;
+	reg [11:0] p;
 	begin
-		l = c[3] ? 8'hFF : 8'hD7;
-		zx_rgb = {c[1] ? l : 8'd0, c[2] ? l : 8'd0, c[0] ? l : 8'd0};
+		p = tpal[c];
+		zx_rgb = {p[11:8], p[11:8], p[7:4], p[7:4], p[3:0], p[3:0]};
 	end
 endfunction
 
@@ -186,6 +233,8 @@ function [3:0] expect_px(input integer ln, input integer ox);
 endfunction
 
 integer x, y, ox, ln, bad;
+reg dos_seen = 0;
+always @(posedge clk_sys) if (u_core.dos) dos_seen = 1;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
 	wait (cap == 2);
@@ -224,6 +273,12 @@ initial if (!$test$plusargs("lock")) begin
 	if (x < 4 * (60 + 1 - 42) || x > 4 * (60 + 4 - 42)) begin errors = errors + 1; $display("FAIL: border change line 290"); end
 	if (img[2 * (50 - 32) * 720 + 100] !== zx_rgb(4'd7)) begin errors = errors + 1; $display("FAIL: line 50 start not white"); end
 
+	if (opt_pal) begin
+		$display("palette: 7 = %h, 1 = %h, 2 = %h, TR-DOS seen %0d", u_core.u_pal.pal[7], u_core.u_pal.pal[1],
+			u_core.u_pal.pal[2], dos_seen);
+		if (u_core.u_pal.pal[7] !== 12'h3C9 || u_core.u_pal.pal[1] !== 12'hE52 || u_core.u_pal.pal[2] !== 12'h7AF ||
+			!dos_seen) begin errors = errors + 1; $display("FAIL: palette entries / TR-DOS"); end
+	end
 	$display("sdram: %0d reads, %0d writes, %0d refreshes, max refresh gap %0.0f ns, late groups %0d, lost writes %0d",
 		u_sdram.reads, u_sdram.writes, u_sdram.refs, u_sdram.max_gap, u_core.sd_late, u_core.sd_overflow);
 	if (u_sdram.errors) begin errors = errors + 1; $display("FAIL: sdram protocol"); end

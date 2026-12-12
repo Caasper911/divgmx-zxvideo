@@ -15,7 +15,7 @@ if [ "$WHAT" = f0 ] || [ "$WHAT" = all ]; then
 fi
 if [ "$WHAT" = f1 ] || [ "$WHAT" = all ]; then
 	$IV/iverilog -g2005 -DSIM -o out/tb_f1.vvp tb_f1.v sdram_model.v ../rtl/zx_core.v ../rtl/bus/zx_host.v \
-		../rtl/bus/zx_sniff.v ../rtl/video/zx_vram.v ../rtl/video/zx_render.v ../rtl/video/line_buf.v \
+		../rtl/bus/zx_sniff.v ../rtl/video/zx_vram.v ../rtl/video/zx_render.v ../rtl/video/line_buf.v ../rtl/video/zx_palette.v \
 		../rtl/video/video_timing.v ../rtl/video/test_pattern.v ../rtl/sdram/sdram_ctrl.v ../rtl/sdram/sdram_port.v
 	# the screen modes in parallel (~2 min each)
 	for m in 0 1 2 6 16; do

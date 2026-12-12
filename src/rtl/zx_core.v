@@ -17,6 +17,9 @@ module zx_core #(
 	input  wire        bus_nwr,
 	input  wire        bus_nm1,
 	input  wire        bus_nreset,
+	// settings (OSD later; the top ties them for now)
+	input  wire        opt_pal,      // palette on (off: the standard colours)
+	input  wire        opt_timex,    // Timex port #FF on
 	output reg  [7:0]  r = 8'd0,
 	output reg  [7:0]  g = 8'd0,
 	output reg  [7:0]  b = 8'd0,
@@ -49,10 +52,13 @@ wire [2:0] border;
 wire [7:0] p7ffd, pff, peff7;
 wire sh_we;
 wire [16:0] sh_addr;
+wire dos, host_reset, pal_we;
+wire [11:0] pal_d;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
-	.bus_nwr(bus_nwr), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
+	.bus_nwr(bus_nwr), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset), .timex_en(opt_timex),
 	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .p7ffd(p7ffd), .pff(pff),
-	.peff7(peff7), .sh_we(sh_we), .sh_addr(sh_addr));
+	.peff7(peff7), .dos(dos), .host_reset(host_reset), .pal_we(pal_we), .pal_d(pal_d),
+	.sh_we(sh_we), .sh_addr(sh_addr));
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
 wire sd_rd, sd_done, sd_ready, sd_req, sd_we, sd_ack;
@@ -71,11 +77,16 @@ zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd)
 
 wire lb_we;
 wire [10:0] lb_waddr;
-wire [3:0] lb_wd;
+wire [3:0] lb_wd, idx_out;
+wire [11:0] lb_rgb;
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]), .pff(pff), .m16(peff7[0]),
+	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(peff7[0]),
 	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
-	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd));
+	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
+
+// palette: looked up as the renderer writes the line buffer (a change shows from that host T state on)
+zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
+	.ridx(lb_wd), .rgb(lb_rgb));
 
 // genlock event: host line 33, T 0 (line 32 is complete in the line buffer)
 reg sync_tg = 1'b0;
@@ -101,8 +112,8 @@ assign dbg_v = v;
 assign dbg_locked = host;
 
 // output line v shows host line 32 + v / 2: line buffer parity = v[1]
-wire [3:0] lb_q;
-line_buf u_lb (.wclk(clk_sys), .we(lb_we), .waddr(lb_waddr), .wdata(lb_wd),
+wire [11:0] lb_q;
+line_buf u_lb (.wclk(clk_sys), .we(lb_we), .waddr(lb_waddr), .wdata(lb_rgb),
 	.rclk(clk_pix), .raddr({v[1], h}), .rdata(lb_q));
 
 wire [7:0] tr, tg, tb;
@@ -110,13 +121,12 @@ test_pattern u_pattern (.clk(clk_pix), .h(h), .v(v),
 	.row0(20'd0), .row1(20'd0), .row2(20'd0), .row3(20'd0), .row4(20'd0), .row5(20'd0), .row6(20'd0),
 	.int_blink(1'b0), .clk_alive(1'b0), .int_alive(1'b0), .long_frame(1'b0), .r(tr), .g(tg), .b(tb));
 
-// ZX palette: 0xD7 normal, 0xFF bright
-wire [7:0] lvl = lb_q[3] ? 8'hFF : 8'hD7;
+// palette levels 0..15 -> 8 bits (x 17)
 always @* begin
 	if (host) begin
-		r = lb_q[1] ? lvl : 8'd0;
-		g = lb_q[2] ? lvl : 8'd0;
-		b = lb_q[0] ? lvl : 8'd0;
+		r = {lb_q[11:8], lb_q[11:8]};
+		g = {lb_q[7:4], lb_q[7:4]};
+		b = {lb_q[3:0], lb_q[3:0]};
 	end else begin
 		r = tr; g = tg; b = tb;
 	end

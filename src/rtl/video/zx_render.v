@@ -39,7 +39,8 @@ module zx_render #(
 	input  wire [7:0]  vram_rdata,
 	output reg         lb_we = 1'b0,
 	output reg  [10:0] lb_addr = 11'd0,
-	output reg  [3:0]  lb_data = 4'd0
+	output reg  [3:0]  lb_data = 4'd0,
+	output reg  [3:0]  idx_out = 4'd0     // colour on the output now (first point of this T state): palette writes
 );
 
 localparam VIS_H1 = VIS_H0 + 180, VIS_V1 = VIS_V0 + 288;
@@ -146,6 +147,18 @@ wire [3:0] c16r = {cb[7], cb[5:3]};
 wire [8:0] hx = hpos - VIS_H0;
 wire [9:0] x0 = {hx[7:0], 2'b00};
 
+reg [15:0] cq_n;                 // the 4 colours of this T state
+always @* begin
+	if (paper && gm == M_16C)
+		cq_n = {c16l, c16l, c16r, c16r};
+	else if (paper && gm == M_HIRES)
+		cq_n = {hn[3] ? hink : hpap, hn[2] ? hink : hpap, hn[1] ? hink : hpap, hn[0] ? hink : hpap};
+	else if (paper)
+		cq_n = {lp0 ? ink : pap, lp0 ? ink : pap, lp1 ? ink : pap, lp1 ? ink : pap};
+	else
+		cq_n = {4{1'b0, border}};
+end
+
 reg [2:0] wcnt = 3'd0;
 reg [15:0] cq = 16'd0;           // 4 colours, first in [15:12]
 reg [9:0] xb = 10'd0;
@@ -158,15 +171,9 @@ always @(posedge clk) begin
 			cur_a <= nxt_a; cur_b <= nxt_b; cur_c <= nxt_c; cur_d <= nxt_d; cur_m <= nxt_m; cur_hc <= nxt_hc;
 			if (nxt_m == M_16C && sd_busy) sd_late <= sd_late + 16'd1;
 		end
+		idx_out <= cq_n[15:12];
 		if (vis) begin
-			if (paper && gm == M_16C)
-				cq <= {c16l, c16l, c16r, c16r};
-			else if (paper && gm == M_HIRES)
-				cq <= {hn[3] ? hink : hpap, hn[2] ? hink : hpap, hn[1] ? hink : hpap, hn[0] ? hink : hpap};
-			else if (paper)
-				cq <= {lp0 ? ink : pap, lp0 ? ink : pap, lp1 ? ink : pap, lp1 ? ink : pap};
-			else
-				cq <= {4{1'b0, border}};
+			cq <= cq_n;
 			xb <= x0;
 			lpar <= line[0];
 			wcnt <= 3'd4;
