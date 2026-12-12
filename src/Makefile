@@ -41,7 +41,7 @@ KIT = ../build/divgmx_zxvideo
 CHECK ?= tools/check_f3b.txt
 
 kit: $(OUT)/$(PROJECT).jic
-	rm -rf $(KIT) $(KIT).zip
+	rm -rf $(KIT)/* $(KIT).zip
 	mkdir -p $(KIT)
 	cp $(OUT)/$(PROJECT).sof $(OUT)/$(PROJECT).jic $(KIT)/
 	python tools/crlf.py tools/flash.bat $(KIT)/flash.bat
