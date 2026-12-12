@@ -13,6 +13,11 @@ host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 
   host NMI: not usable as a card key.
 - Host time comes from BUS_CLK (PIN_49) counted in clk_sys (108 MHz), frame position reset by /INT; the renderer
   works per host T state like the ULA (border effects, multicolour), the HDMI output lags one host line.
+- Kit for the other PC (the user flashes there with openocd): `make kit` -> build/divgmx_zxvideo/ + .zip
+  (SVF from quartus_cpf: _load.svf = JTAG load of the .sof, _flash.svf = the .jic through Quartus' serial flash
+  loader; flash.bat [load], ocd.cfg with the EP4CE10 tap, README.txt, CHECK.txt = what to check on the board).
+  Make a fresh kit after every bitstream change. msys make passes no Windows env: the Makefile exports
+  LOCALAPPDATA / USERPROFILE / TMP (else python installs a runtime into the cwd).
 - Build: `cd src && make` (quartus_sh --flow compile + quartus_cpf to .jic); `make sim`. iverilog is in
   /c/msys64/ucrt64/bin (run_sim.sh adds it to PATH). Simulation of a full frame at 108 MHz is slow in iverilog:
   use short frames in unit tests.

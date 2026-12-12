@@ -5,3 +5,6 @@ src/greybox_tmp/
 src/*.qws
 src/sim/out/
 *.bak
+build/
+Python/
+python_install_*.log
