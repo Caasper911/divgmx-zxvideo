@@ -51,14 +51,24 @@ endfunction
 // ------------------------------------------------------------ zxbus_probe
 reg clk_sys = 0;
 always #4.6296 clk_sys = ~clk_sys;   // 108 MHz
-reg bus_clk = 0, bus_nint = 1, bus_run = 0;
+reg bus_clk = 0, bus_nint = 1, bus_run = 0, glitch = 0;
 always #142.857 if (bus_run) bus_clk = ~bus_clk;   // 3.5 MHz
-wire [19:0] pc; wire pupd, ptick, palive_c, palive_i;
-zxbus_probe #(.ALIVE_BITS(16)) u_p (.clk(clk_sys), .bus_clk(bus_clk), .bus_nint(bus_nint), .clk_count(pc),
+wire bus_clk_pin = bus_clk ^ glitch;                // ringing: short pulses after an edge
+wire [19:0] p_rmin, p_rmax, p_smin, p_smax, p_fmin, p_fmax, p_len; wire pupd, ptick, palive_c, palive_i;
+zxbus_probe #(.ALIVE_BITS(16)) u_p (.clk(clk_sys), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
+	.raw_min(p_rmin), .raw_max(p_rmax), .rise_min(p_smin), .rise_max(p_smax),
+	.fall_min(p_fmin), .fall_max(p_fmax), .int_len(p_len),
 	.upd(pupd), .int_tick(ptick), .clk_alive(palive_c), .int_alive(palive_i));
 
+// a 15 ns glitch 3 ns after some rising edges (every 37th)
+integer edges = 0;
+always @(posedge bus_clk) if (bus_run) begin
+	edges = edges + 1;
+	if (edges % 37 == 0) begin #3 glitch = 1; #15 glitch = 0; end
+end
+
 integer n, k, disp, ones;
-localparam FRAME_T = 2000;   // short "frame" for the test (real Pentagon: 71680)
+localparam FRAME_T = 300;    // short "frame" for the test (real Pentagon: 71680); period = FRAME_T + 32
 
 initial begin
 	// ---- timing, long frame
@@ -95,16 +105,19 @@ initial begin
 	ede = 0; ec = 2'b00; @(posedge clk_e); #1; if (eq !== 10'b1101010100) fail("tmds ctrl 00");
 	ec = 2'b11; @(posedge clk_e); #1; if (eq !== 10'b1010101011) fail("tmds ctrl 11");
 
-	// ---- probe: dead at start, then CLK + INT every FRAME_T clocks
+	// ---- probe: dead at start, then CLK + INT every FRAME_T + 32 clocks; two windows of 64 INTs
 	if (palive_c || palive_i) fail("probe: alive without a bus");
 	bus_run = 1;
-	repeat (4) begin
+	repeat (140) begin
 		repeat (FRAME_T) @(posedge bus_clk);
-		bus_nint = 0; repeat (32) @(posedge bus_clk); bus_nint = 1;
+		#20 bus_nint = 0; repeat (32) @(posedge bus_clk); #20 bus_nint = 1;   // INT changes ~20 ns after a CLK rise
 	end
 	#1000;
-	$display("probe: count %0d alive clk %0d int %0d", pc, palive_c, palive_i);
-	if (pc != FRAME_T + 32) fail("probe: count");
+	$display("probe: raw %0d..%0d INT-on-rise %0d..%0d INT-on-fall %0d..%0d int %0d alive clk %0d int %0d",
+		p_rmin, p_rmax, p_smin, p_smax, p_fmin, p_fmax, p_len, palive_c, palive_i);
+	if (p_fmin != FRAME_T + 32 || p_fmax != FRAME_T + 32) fail("probe: INT-on-fall count");
+	if (p_len != 32) fail("probe: int length");
+	if (p_rmax <= FRAME_T + 32) fail("probe: raw count should see the glitches");
 	if (!palive_c || !palive_i) fail("probe: alive");
 
 	if (errors == 0) $display("PASS");

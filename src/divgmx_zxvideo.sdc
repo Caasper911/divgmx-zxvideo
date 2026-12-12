@@ -7,7 +7,7 @@ derive_clock_uncertainty
 set_false_path -from [get_ports {BUS_* BUF_*}]
 
 # Ф0 diagnostics: clk_sys -> clk_pix through synchronisers / a value held stable for a frame
-set_false_path -from [get_registers {*zxbus_probe:u_probe|*}] -to [get_registers {upd_s[*] tick_s[*] calive_s[*] ialive_s[*] count_p[*]}]
+set_false_path -from [get_registers {*zxbus_probe:u_probe|*}] -to [get_registers {upd_s[*] tick_s[*] calive_s[*] ialive_s[*] p_*}]
 
 # outputs that never toggle in Ф0 (passive bus levels, idle SDRAM / flash)
 set_false_path -to [get_ports {BUF_DIR[*] BUS_N* NCSO ASDO DCLK SD_NCS OUT_L OUT_R DRAM_* I2C_*}]

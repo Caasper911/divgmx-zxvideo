@@ -72,17 +72,19 @@ wire clk_pix, clk_tmds, clk_sys, locked;
 pll u_pll (.clk50(CLK_50MHZ), .clk_pix(clk_pix), .clk_tmds(clk_tmds), .clk_sys(clk_sys), .locked(locked));
 
 // ---------------------------------------------------------------- bus diagnostics (clk_sys)
-wire [19:0] clk_count;
+wire [19:0] raw_min, raw_max, rise_min, rise_max, fall_min, fall_max, int_len;
 wire upd, int_tick, clk_alive, int_alive;
 zxbus_probe u_probe (
 	.clk(clk_sys), .bus_clk(BUS_CLK), .bus_nint(BUF_NINT),
-	.clk_count(clk_count), .upd(upd), .int_tick(int_tick), .clk_alive(clk_alive), .int_alive(int_alive)
+	.raw_min(raw_min), .raw_max(raw_max), .rise_min(rise_min), .rise_max(rise_max),
+	.fall_min(fall_min), .fall_max(fall_max), .int_len(int_len),
+	.upd(upd), .int_tick(int_tick), .clk_alive(clk_alive), .int_alive(int_alive)
 );
 
-// to clk_pix: 2-FF synchronisers; clk_count is stable for a frame when upd changes
+// to clk_pix: 2-FF synchronisers; the counts are stable for 64 frames when upd changes (int_len: a frame)
 reg [2:0] upd_s = 3'd0, tick_s = 3'd0;
 reg [1:0] calive_s = 2'd0, ialive_s = 2'd0;
-reg [19:0] count_p = 20'd0;
+reg [19:0] p_rmin = 0, p_rmax = 0, p_smin = 0, p_smax = 0, p_fmin = 0, p_fmax = 0, p_len = 0;
 reg [4:0] tick_n = 5'd0;
 reg blink = 1'b0;
 always @(posedge clk_pix) begin
@@ -90,8 +92,10 @@ always @(posedge clk_pix) begin
 	tick_s <= {tick_s[1:0], int_tick};
 	calive_s <= {calive_s[0], clk_alive};
 	ialive_s <= {ialive_s[0], int_alive};
-	if (upd_s[2] != upd_s[1])
-		count_p <= clk_count;
+	if (upd_s[2] != upd_s[1]) begin
+		p_rmin <= raw_min; p_rmax <= raw_max; p_smin <= rise_min; p_smax <= rise_max;
+		p_fmin <= fall_min; p_fmax <= fall_max; p_len <= int_len;
+	end
 	if (tick_s[2] != tick_s[1]) begin
 		if (tick_n == 5'd24) begin
 			tick_n <= 5'd0;
@@ -111,7 +115,7 @@ video_timing u_timing (
 
 wire [7:0] r, g, b;
 test_pattern u_pattern (
-	.clk(clk_pix), .h(h), .v(v), .clk_count(count_p), .int_blink(blink),
+	.clk(clk_pix), .h(h), .v(v), .row0(p_rmin), .row1(p_rmax), .row2(p_smin), .row3(p_smax), .row4(p_fmin), .row5(p_fmax), .row6(p_len), .int_blink(blink),
 	.clk_alive(calive_s[1]), .int_alive(host_alive), .long_frame(host_alive),
 	.r(r), .g(g), .b(b)
 );
