@@ -10,7 +10,7 @@ reg clk_pix = 0;
 always #18.518 clk_pix = ~clk_pix;   // 27 MHz
 reg long_frame = 1;
 wire [9:0] h, v; wire hs, vs, de, fs;
-video_timing u_t (.clk(clk_pix), .long_frame(long_frame), .h(h), .v(v), .hs(hs), .vs(vs), .de(de), .frame_start(fs));
+video_timing u_t (.clk(clk_pix), .long_frame(long_frame), .sync_ev(1'b0), .h(h), .v(v), .hs(hs), .vs(vs), .de(de), .frame_start(fs));
 
 integer clocks, de_cnt, hs_cnt, vs_lines, line_de, max_line_de, hs_w, hs_w_max;
 reg hs_d = 1, vs_d = 1;

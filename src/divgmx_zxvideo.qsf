@@ -24,7 +24,12 @@ set_global_assignment -name VERILOG_FILE rtl/hdmi/tmds_encoder.v
 set_global_assignment -name VERILOG_FILE rtl/hdmi/dvi_out.v
 set_global_assignment -name VERILOG_FILE rtl/video/video_timing.v
 set_global_assignment -name VERILOG_FILE rtl/video/test_pattern.v
-set_global_assignment -name VERILOG_FILE rtl/bus/zxbus_probe.v
+set_global_assignment -name VERILOG_FILE rtl/zx_core.v
+set_global_assignment -name VERILOG_FILE rtl/bus/zx_host.v
+set_global_assignment -name VERILOG_FILE rtl/bus/zx_sniff.v
+set_global_assignment -name VERILOG_FILE rtl/video/zx_vram.v
+set_global_assignment -name VERILOG_FILE rtl/video/zx_render.v
+set_global_assignment -name VERILOG_FILE rtl/video/line_buf.v
 set_global_assignment -name SDC_FILE divgmx_zxvideo.sdc
 
 # Pins (from divgmx_basic; BUS_CLK and BUS_NBUSACK from the original DivGMX repo, schematic rev.A)

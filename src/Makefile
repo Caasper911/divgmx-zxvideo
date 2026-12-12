@@ -38,6 +38,7 @@ clean:
 	rm -rf db incremental_db $(OUT) greybox_tmp *.qws
 
 KIT = ../build/divgmx_zxvideo
+CHECK ?= tools/check_f1.txt
 
 kit: $(OUT)/$(PROJECT).jic
 	rm -rf $(KIT) $(KIT).zip
@@ -45,7 +46,7 @@ kit: $(OUT)/$(PROJECT).jic
 	cp $(OUT)/$(PROJECT).sof $(OUT)/$(PROJECT).jic $(KIT)/
 	python tools/crlf.py tools/flash.bat $(KIT)/flash.bat
 	python tools/crlf.py tools/kit_readme.txt $(KIT)/README.txt
-	python tools/crlf.py tools/check_f0.txt $(KIT)/CHECK.txt
+	python tools/crlf.py $(CHECK) $(KIT)/CHECK.txt
 	git log -1 --format='%h %cd' --date=short > $(KIT)/VERSION.txt
 	cd ../build && python -c "import shutil; shutil.make_archive('divgmx_zxvideo', 'zip', '.', 'divgmx_zxvideo')"
 	@echo "$(KIT).zip: copy it to the other PC, unpack, run flash.bat"

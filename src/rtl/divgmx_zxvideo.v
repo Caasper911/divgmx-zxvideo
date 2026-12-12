@@ -1,6 +1,6 @@
 // DivGMX ZX video card: top level, board DivGMX rev.A (EP4CE10E22C8).
 // The card is passive on the ZX bus: it only listens (all buffers towards the FPGA, open-drain outputs released,
-// ROM / IORQGE transistors off). Ф0: 720x576 test picture + bus diagnostics (CLK count between INTs).
+// ROM / IORQGE transistors off). Ф1: Pentagon screen + border, HDMI 720x576 locked to the host frame.
 module divgmx_zxvideo (
 	input  wire        CLK_50MHZ,
 	// HDMI
@@ -71,53 +71,14 @@ assign DRAM_CLK = 1'b0;  assign DRAM_NWE = 1'b1;  assign DRAM_NCAS = 1'b1;  assi
 wire clk_pix, clk_tmds, clk_sys, locked;
 pll u_pll (.clk50(CLK_50MHZ), .clk_pix(clk_pix), .clk_tmds(clk_tmds), .clk_sys(clk_sys), .locked(locked));
 
-// ---------------------------------------------------------------- bus diagnostics (clk_sys)
-wire [19:0] raw_min, raw_max, rise_min, rise_max, fall_min, fall_max, int_len;
-wire upd, int_tick, clk_alive, int_alive;
-zxbus_probe u_probe (
-	.clk(clk_sys), .bus_clk(BUS_CLK), .bus_nint(BUF_NINT),
-	.raw_min(raw_min), .raw_max(raw_max), .rise_min(rise_min), .rise_max(rise_max),
-	.fall_min(fall_min), .fall_max(fall_max), .int_len(int_len),
-	.upd(upd), .int_tick(int_tick), .clk_alive(clk_alive), .int_alive(int_alive)
-);
-
-// to clk_pix: 2-FF synchronisers; the counts are stable for 64 frames when upd changes (int_len: a frame)
-reg [2:0] upd_s = 3'd0, tick_s = 3'd0;
-reg [1:0] calive_s = 2'd0, ialive_s = 2'd0;
-reg [19:0] p_rmin = 0, p_rmax = 0, p_smin = 0, p_smax = 0, p_fmin = 0, p_fmax = 0, p_len = 0;
-reg [4:0] tick_n = 5'd0;
-reg blink = 1'b0;
-always @(posedge clk_pix) begin
-	upd_s <= {upd_s[1:0], upd};
-	tick_s <= {tick_s[1:0], int_tick};
-	calive_s <= {calive_s[0], clk_alive};
-	ialive_s <= {ialive_s[0], int_alive};
-	if (upd_s[2] != upd_s[1]) begin
-		p_rmin <= raw_min; p_rmax <= raw_max; p_smin <= rise_min; p_smax <= rise_max;
-		p_fmin <= fall_min; p_fmax <= fall_max; p_len <= int_len;
-	end
-	if (tick_s[2] != tick_s[1]) begin
-		if (tick_n == 5'd24) begin
-			tick_n <= 5'd0;
-			blink <= ~blink;
-		end else
-			tick_n <= tick_n + 5'd1;
-	end
-end
-wire host_alive = ialive_s[1];
-
-// ---------------------------------------------------------------- video
-wire [9:0] h, v;
-wire hs, vs, de, frame_start;
-video_timing u_timing (
-	.clk(clk_pix), .long_frame(host_alive), .h(h), .v(v), .hs(hs), .vs(vs), .de(de), .frame_start(frame_start)
-);
-
+// ---------------------------------------------------------------- the card
 wire [7:0] r, g, b;
-test_pattern u_pattern (
-	.clk(clk_pix), .h(h), .v(v), .row0(p_rmin), .row1(p_rmax), .row2(p_smin), .row3(p_smax), .row4(p_fmin), .row5(p_fmax), .row6(p_len), .int_blink(blink),
-	.clk_alive(calive_s[1]), .int_alive(host_alive), .long_frame(host_alive),
-	.r(r), .g(g), .b(b)
+wire hs, vs, de;
+zx_core u_core (
+	.clk_sys(clk_sys), .clk_pix(clk_pix),
+	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
+	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET),
+	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .dbg_h(), .dbg_v(), .dbg_locked()
 );
 
 dvi_out u_dvi (

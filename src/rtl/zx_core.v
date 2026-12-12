@@ -1,0 +1,98 @@
+// The card without board specifics (PLL, TMDS pins): bus listener, host time base, video RAM, renderer,
+// line buffer, 720x576 output with genlock. Locked to a host: the ZX picture (host lines 32..319, each twice,
+// one host line behind); no host: the Ф0 test picture at 50 Hz.
+module zx_core #(
+	parameter FETCH_LEAD = 3
+) (
+	input  wire        clk_sys,      // 108 MHz
+	input  wire        clk_pix,      // 27 MHz, same PLL
+	input  wire        bus_clk,
+	input  wire        bus_nint,
+	input  wire [15:0] bus_a,
+	input  wire [7:0]  bus_d,
+	input  wire        bus_nmreq,
+	input  wire        bus_niorq,
+	input  wire        bus_nwr,
+	input  wire        bus_nm1,
+	input  wire        bus_nreset,
+	output reg  [7:0]  r = 8'd0,
+	output reg  [7:0]  g = 8'd0,
+	output reg  [7:0]  b = 8'd0,
+	output wire        hs,
+	output wire        vs,
+	output wire        de,
+	output wire [9:0]  dbg_h,
+	output wire [9:0]  dbg_v,
+	output wire        dbg_locked
+);
+
+// ---------------------------------------------------------------- clk_sys: host side
+wire t_tick, locked, frame_tick;
+wire [8:0] hpos, line;
+zx_host u_host (.clk(clk_sys), .bus_clk(bus_clk), .bus_nint(bus_nint),
+	.t_tick(t_tick), .hpos(hpos), .line(line), .locked(locked), .frame_tick(frame_tick));
+
+wire vram_we;
+wire [14:0] vram_waddr, vram_raddr;
+wire [7:0] vram_wd, vram_rd;
+wire [2:0] border;
+wire [7:0] p7ffd;
+zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
+	.bus_nwr(bus_nwr), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
+	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .p7ffd(p7ffd));
+
+zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd), .raddr(vram_raddr), .rdata(vram_rd));
+
+wire lb_we;
+wire [10:0] lb_waddr;
+wire [3:0] lb_wd;
+zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
+	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]),
+	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd));
+
+// genlock event: host line 33, T 0 (line 32 is complete in the line buffer)
+reg sync_tg = 1'b0;
+always @(posedge clk_sys) if (t_tick && locked && line == 9'd33 && hpos == 9'd0) sync_tg <= ~sync_tg;
+
+// ---------------------------------------------------------------- clk_pix: output side
+reg [2:0] sync_s = 3'd0;
+reg [1:0] lock_s = 2'd0;
+always @(posedge clk_pix) begin
+	sync_s <= {sync_s[1:0], sync_tg};
+	lock_s <= {lock_s[0], locked};
+end
+wire host = lock_s[1];
+wire sync_ev = host && (sync_s[2] != sync_s[1]);
+
+wire [9:0] h, v;
+wire frame_start;
+// the event reaches clk_pix ~3 clocks after the host position: target h = 3
+video_timing #(.TARGET_H(3), .TARGET_V(0)) u_timing (.clk(clk_pix), .long_frame(host), .sync_ev(sync_ev),
+	.h(h), .v(v), .hs(hs), .vs(vs), .de(de), .frame_start(frame_start));
+assign dbg_h = h;
+assign dbg_v = v;
+assign dbg_locked = host;
+
+// output line v shows host line 32 + v / 2: line buffer parity = v[1]
+wire [3:0] lb_q;
+line_buf u_lb (.wclk(clk_sys), .we(lb_we), .waddr(lb_waddr), .wdata(lb_wd),
+	.rclk(clk_pix), .raddr({v[1], h}), .rdata(lb_q));
+
+wire [7:0] tr, tg, tb;
+test_pattern u_pattern (.clk(clk_pix), .h(h), .v(v),
+	.row0(20'd0), .row1(20'd0), .row2(20'd0), .row3(20'd0), .row4(20'd0), .row5(20'd0), .row6(20'd0),
+	.int_blink(1'b0), .clk_alive(1'b0), .int_alive(1'b0), .long_frame(1'b0), .r(tr), .g(tg), .b(tb));
+
+// ZX palette: 0xD7 normal, 0xFF bright
+wire [7:0] lvl = lb_q[3] ? 8'hFF : 8'hD7;
+always @* begin
+	if (host) begin
+		r = lb_q[1] ? lvl : 8'd0;
+		g = lb_q[2] ? lvl : 8'd0;
+		b = lb_q[0] ? lvl : 8'd0;
+	end else begin
+		r = tr; g = tg; b = tb;
+	end
+end
+
+endmodule
