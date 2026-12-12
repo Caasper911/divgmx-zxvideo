@@ -2,7 +2,8 @@
 // A write is taken once per /WR low period, FILT samples after /WR and /MREQ (or /IORQ) went low: address and data
 // are long valid by then (Z80 /WR low ~1.5 T = 430 ns at 3.5 MHz, ~100 ns at 14 MHz).
 // Memory writes into pages 5 / 7 go to the video RAM: #4000-#7FFF = page 5, #C000-#FFFF = page #7FFD D2..D0.
-// Ports (Pentagon 128 decoding): #FE (A0 = 0): border D2..D0; #7FFD (A15 = 0, A1 = 0): paging, D5 locks it;
+// Ports (Pentagon 128 decoding): #FE (A0 = 0): border D2..D0, its brightness = ~A3 (#F6: bright border of the
+// palette scheme, entries 8..15; used only with the palette on); #7FFD (A15 = 0, A1 = 0): paging, D5 locks it;
 // #xxFF (A7..A0 = #FF, not in TR-DOS: the system port of the VG93 there): Timex screen mode (when timex_en) and
 // the palette write (Pentagon 4096 without #FF37: always; data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15,
 // B: D0 D5 A8 A13}, the high bit first); #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET.
@@ -26,6 +27,7 @@ module zx_sniff #(
 	output reg  [7:0]  vram_d = 8'd0,
 	// mode registers
 	output reg  [2:0]  border = 3'd0,
+	output reg         border_bri = 1'b0,
 	output reg  [7:0]  p7ffd = 8'd0,
 	output reg  [7:0]  pff = 8'd0,
 	output reg  [7:0]  peff7 = 8'd0,
@@ -106,7 +108,7 @@ always @(posedge clk) begin
 				vram_addr[14] <= p7ffd[1];      // 5 = 101 -> 0, 7 = 111 -> 1
 			end
 		end else if (iorq && !m1) begin
-			if (!a2[0]) border <= d2[2:0];
+			if (!a2[0]) begin border <= d2[2:0]; border_bri <= !a2[3]; end
 			if (!a2[15] && !a2[1] && !p7ffd[5]) p7ffd <= d2;
 			if (a2[7:0] == 8'hFF && !dos) begin
 				if (timex_en) pff <= d2;

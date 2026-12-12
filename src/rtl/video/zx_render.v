@@ -27,6 +27,7 @@ module zx_render #(
 	input  wire [8:0]  line,
 	input  wire        frame_tick,
 	input  wire [2:0]  border,
+	input  wire        border_bri,   // bright border (#F6, palette on)
 	input  wire        scr,          // #7FFD D3: screen in page 7
 	input  wire [7:0]  pff,          // Timex port #FF
 	input  wire        m16,          // #EFF7 D0
@@ -156,7 +157,7 @@ always @* begin
 	else if (paper)
 		cq_n = {lp0 ? ink : pap, lp0 ? ink : pap, lp1 ? ink : pap, lp1 ? ink : pap};
 	else
-		cq_n = {4{1'b0, border}};
+		cq_n = {4{border_bri, border}};
 end
 
 reg [2:0] wcnt = 3'd0;

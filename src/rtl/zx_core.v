@@ -49,6 +49,7 @@ wire vram_we;
 wire [14:0] vram_waddr, vram_raddr;
 wire [7:0] vram_wd, vram_rd;
 wire [2:0] border;
+wire border_bri;
 wire [7:0] p7ffd, pff, peff7;
 wire sh_we;
 wire [16:0] sh_addr;
@@ -56,7 +57,7 @@ wire dos, host_reset, pal_we;
 wire [11:0] pal_d;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
 	.bus_nwr(bus_nwr), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset), .timex_en(opt_timex),
-	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .p7ffd(p7ffd), .pff(pff),
+	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .border_bri(border_bri), .p7ffd(p7ffd), .pff(pff),
 	.peff7(peff7), .dos(dos), .host_reset(host_reset), .pal_we(pal_we), .pal_d(pal_d),
 	.sh_we(sh_we), .sh_addr(sh_addr));
 
@@ -80,7 +81,7 @@ wire [10:0] lb_waddr;
 wire [3:0] lb_wd, idx_out;
 wire [11:0] lb_rgb;
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(peff7[0]),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(peff7[0]),
 	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 

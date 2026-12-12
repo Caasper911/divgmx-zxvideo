@@ -8,7 +8,8 @@
 // written to out/f1_m<N>.ppm and checked (SDRAM: behavioural model, no late bytes, no lost writes): every paper pixel (expected from the model copy, independent of the
 // RTL), border colours, positions of the two border changes, genlock errors. +lock: genlock only, 8 frames.
 // Settings: modes 1 2 6 run with Timex on and the palette off; modes 0 and 16 with the palette on, Timex off, and
-// write the palette (#xxFF, the entry of the border colour) in frame 0: entries 7 and 1 (paper colours), entry 2
+// write the palette (#xxFF, the entry of the border colour) in frame 0: entries 7, 1 and 9 (bright border through
+// #F6; paper colours), entry 2
 // in frame CAP before the border turns red (checked from the change on), and an #xxFF write in TR-DOS (M1 fetch
 // from #3Dxx with ROM 48), which has to be ignored. Expected colours come from a palette model.
 `timescale 1ns/1ps
@@ -121,6 +122,8 @@ initial begin
 		pal_write(12'h3C9); tpal[7] = 12'h3C9;            // border 7 on the output
 		io_write(16'h00FE, 8'd1);
 		pal_write(12'hE52); tpal[1] = 12'hE52;
+		io_write(16'h00F6, 8'd1);                          // bright border 1 = entry 9
+		pal_write(12'h1D8); tpal[9] = 12'h1D8;
 		io_write(16'h7FFD, 8'h10);                         // ROM 48, TR-DOS entry, #xxFF ignored, back
 		m1_fetch(16'h3D2F);
 		pal_write(12'h000);
@@ -277,6 +280,7 @@ initial if (!$test$plusargs("lock")) begin
 		$display("palette: 7 = %h, 1 = %h, 2 = %h, TR-DOS seen %0d", u_core.u_pal.pal[7], u_core.u_pal.pal[1],
 			u_core.u_pal.pal[2], dos_seen);
 		if (u_core.u_pal.pal[7] !== 12'h3C9 || u_core.u_pal.pal[1] !== 12'hE52 || u_core.u_pal.pal[2] !== 12'h7AF ||
+			u_core.u_pal.pal[9] !== 12'h1D8 ||
 			!dos_seen) begin errors = errors + 1; $display("FAIL: palette entries / TR-DOS"); end
 	end
 	$display("sdram: %0d reads, %0d writes, %0d refreshes, max refresh gap %0.0f ns, late groups %0d, lost writes %0d",
