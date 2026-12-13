@@ -37,6 +37,10 @@ FONT      equ #3D00-#100        ; ROM font, char code * 8 (codes from #20)
 BRIGHT    equ #40
 VBAR      equ #78               ; bright white paper, black ink
 HBAR      equ #70               ; bright yellow paper, black ink
+ATAB      equ #A000             ; attribute address of every cell: row r at ATAB + 128 * r,
+                                ; column c at + 2 * c (built at the start, 4864 bytes)
+IM2_TAB   equ #BE00             ; IM2 vector table (257 x #BF) -> handler at #BFBF (RET)
+IM2_HND   equ #BFBF
 
         ORG #8000
 
@@ -88,7 +92,7 @@ main:
         ld a,2
         out (#FE),a
         call wait_key
-        jr exit
+        jp exit
 .paged:
         ld a,PAGE_0
         out (c),a
@@ -99,16 +103,18 @@ main:
         ld bc,PORT_MODE
         ld a,MODE_ON
         out (c),a               ; 384x304 on
+        ld hl,cb_atab
+        call for_cells          ; attribute address table for page 4
 
 pages:
 ;--- page 1: frame, grid, numbers, cut marks ----------------------------------
         call draw_p1
         call wait_key
-        jr c,exit
+        jp c,exit
 ;--- page 2: text in all areas -------------------------------------------------
         call draw_p2
         call wait_key
-        jr c,exit
+        jp c,exit
 ;--- page 3: colour test ---------------------------------------------------------
         xor a
         ld (cidx),a
@@ -117,34 +123,68 @@ pages:
         call wait_key
         jr c,exit
 ;--- page 4: moving bars over page 2 ----------------------------------------------
+; Interrupts in IM2 with a handler that is a bare RET (interrupts stay off after it): the
+; work starts ~35 T after INT instead of after the ROM handler, and runs with DI (it uses
+; SP to read the address table). bars_frame updates the screen in raster order, ahead of
+; the beam (row r is shown from T 3584 + 1792 * r).
         call draw_p2
+        ld bc,0                 ; vbuf = column 0 as it is (first "restore" puts it back)
+        ld hl,vbuf
+.pr:    push hl
+        call cell_addr
+        pop hl
+        ld a,(de)
+        ld (hl),a
+        inc hl
+        inc c
+        ld a,c
+        cp 38
+        jr c,.pr
         xor a
-        ld (vcol),a
-        ld (hrow),a
-        call save_set_v
-        call save_set_h
-        call wait_release
+        ld (v_old),a
+        ld (v_new),a
+        ld (h_new),a
+        dec a
+        ld (h_old),a            ; no old horizontal bar yet
+        call wait_release       ; (its HALTs need IM1: the IM2 handler leaves DI)
+        di
+        ld hl,IM2_TAB
+        ld de,IM2_TAB+1
+        ld bc,256
+        ld (hl),high IM2_HND
+        ldir
+        ld a,#C9                ; RET
+        ld (IM2_HND),a
+        ld a,high IM2_TAB
+        ld i,a
+        im 2
 anim:
-        halt
-        call restore_h          ; reverse order of the saves (crossing cell)
-        call restore_v
-        ld a,(vcol)
+        ei
+        halt                    ; the IM2 handler returns with interrupts off
+        call bars_frame
+        ld a,(v_new)            ; next positions
+        ld (v_old),a
         inc a
         cp 48
         jr c,.v
         xor a
-.v:     ld (vcol),a
-        ld a,(hrow)
+.v:     ld (v_new),a
+        ld a,(h_new)
+        ld (h_old),a
         inc a
         cp 38
         jr c,.h
         xor a
-.h:     ld (hrow),a
-        call save_set_v
-        call save_set_h
+.h:     ld (h_new),a
         call poll_key
         jr z,anim
-        jr nc,pages             ; other key: start again from page 1
+        push af
+        ld a,#3F                ; back to IM1 as BASIC has it
+        ld i,a
+        im 1
+        ei
+        pop af
+        jp nc,pages             ; other key: start again from page 1
 
 ;--- exit: mode off, page 0, clean screen, back to BASIC --------------------------
 exit:
@@ -743,77 +783,106 @@ cb_colour:
         ret
 
 ;----------------------------------------------------------------------------
-; page 4: bars of attributes, the old attributes kept in vbuf / hbuf
-save_set_v:
-        ld a,(vcol)
-        ld b,a
-        ld c,0
+; page 4: bars of attributes over page 2. Row by row (raster order) r = 0..37:
+;   r = h_old: the whole row back from hbuf, else the old vertical cell back from vbuf[r];
+;   r = h_new: the whole row saved to hbuf and set to HBAR, else the new vertical cell
+;   saved to vbuf[r] and set to VBAR.
+; A row is restored before it is saved, so the saved values are never a bar colour. With
+; interrupts off (SP walks the row of ATAB). Time: ~120 T a row, + ~1450 T for the old
+; horizontal row, + ~1980 T for the new one: worst row 1 (old row 0, new row 1) ends at
+; ~3700 T, its beam comes at 5376 T; row 0 (new = 0) ends at ~2200 T, beam at 3584 T.
+bars_frame:
+        ld (.sp+1),sp
+        ld hl,ATAB
+        ld (rowptr),hl
         ld hl,vbuf
-.l:     push hl
-        call cell_addr
-        pop hl
+        ld (vptr),hl
+        ld b,0                  ; B = row
+.row:   ld a,(h_old)
+        cp b
+        jp nz,.rv
+        ld hl,(rowptr)          ; restore the whole old horizontal row
+        ld sp,hl
+        ld hl,hbuf
+        REPT 48
+        pop de
+        ld a,(hl)
+        ld (de),a
+        inc l
+        ENDR
+        jr .new
+.rv:    ld hl,(rowptr)          ; restore the old vertical cell
+        ld a,(v_old)
+        add a,a
+        add a,l
+        ld l,a
+        ld e,(hl)
+        inc l
+        ld d,(hl)
+        ld hl,(vptr)
+        ld a,(hl)
+        ld (de),a
+.new:   ld a,(h_new)
+        cp b
+        jp nz,.sv
+        ld hl,(rowptr)          ; save and set the whole new horizontal row
+        ld sp,hl
+        ld hl,hbuf
+        ld c,HBAR
+        REPT 48
+        pop de
         ld a,(de)
         ld (hl),a
-        inc hl
+        inc l
+        ld a,c
+        ld (de),a
+        ENDR
+        jr .next
+.sv:    ld hl,(rowptr)          ; save and set the new vertical cell
+        ld a,(v_new)
+        add a,a
+        add a,l
+        ld l,a
+        ld e,(hl)
+        inc l
+        ld d,(hl)
+        ld hl,(vptr)
+        ld a,(de)
+        ld (hl),a
         ld a,VBAR
         ld (de),a
-        inc c
-        ld a,c
-        cp 38
-        jr c,.l
-        ret
-
-restore_v:
-        ld a,(vcol)
-        ld b,a
-        ld c,0
-        ld hl,vbuf
-.l:     push hl
-        call cell_addr
-        pop hl
-        ld a,(hl)
-        ld (de),a
+.next:  ld hl,(vptr)
         inc hl
-        inc c
-        ld a,c
-        cp 38
-        jr c,.l
-        ret
-
-save_set_h:
-        ld a,(hrow)
-        ld c,a
-        ld b,0
-        ld hl,hbuf
-.l:     push hl
-        call cell_addr
-        pop hl
-        ld a,(de)
-        ld (hl),a
-        inc hl
-        ld a,HBAR
-        ld (de),a
+        ld (vptr),hl
+        ld hl,(rowptr)
+        ld de,128
+        add hl,de
+        ld (rowptr),hl
         inc b
         ld a,b
-        cp 48
-        jr c,.l
+        cp 38
+        jp c,.row
+.sp:    ld sp,0
         ret
 
-restore_h:
-        ld a,(hrow)
-        ld c,a
-        ld b,0
-        ld hl,hbuf
-.l:     push hl
-        call cell_addr
-        pop hl
-        ld a,(hl)
-        ld (de),a
-        inc hl
-        inc b
+; cb_atab (for_cells): attribute address DE of cell B, C -> ATAB + 128 * C + 2 * B
+cb_atab:
+        ld a,c
+        and 1
+        rrca
+        ld l,a
         ld a,b
-        cp 48
-        jr c,.l
+        add a,a
+        or l
+        ld l,a
+        ld a,c
+        and #FE
+        rrca
+        add a,high ATAB
+        ld h,a
+        ld (hl),e
+        inc l
+        ld (hl),d
         ret
 
 ;----------------------------------------------------------------------------
@@ -823,14 +892,19 @@ from_sna:  db 0
 cur_attr:  db 0
 tmp:       db 0, 0
 cidx:      db 0
-vcol:      db 0
-hrow:      db 0
+v_old:     db 0
+v_new:     db 0
+h_old:     db 0
+h_new:     db 0
+rowptr:    dw 0
+vptr:      dw 0
 big_font:  dw 0
 big_r:     db 0
 big_bits:  db 0
 big_byte:  db 0
 vbuf:      ds 38
-hbuf:      ds 48
+        ALIGN 256
+hbuf:      ds 48                ; in one 256-byte page (INC L)
 
 code_end:
 CODE_LEN   equ code_end - start

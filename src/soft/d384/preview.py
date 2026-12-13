@@ -12,8 +12,10 @@ preview_<name>_card.png marks the 360x288 window the card shows (12 points
 cut left and right, 16 lines at the top, none at the bottom).
 
 Also checks: cell_addr of the demo against the per-pixel rule, writes outside
-the video areas (ROM, system variables), the time of a page 4 animation
-frame, the clean return to BASIC (#EFF7 = 0, #7FFD = #10, SP and H'L').
+the video areas (ROM, system variables), HALT with interrupts off, the page 4
+animation against the beam (every attribute write of cell row r before
+T 3584 + 1792 * r, the frame as the beam sees it: both bars whole and straight,
+preview_4_beam_h*.png), the clean return to BASIC (#EFF7 = 0, #7FFD = #10, SP, H'L').
 
 Usage: python -I preview.py [path/to/48.rom]
 """
@@ -27,6 +29,10 @@ ROMS = [r"C:/hobby/tools/unreal/rom/48.rom", r"C:/hobby/tools/ZEsarUX/48.rom",
         r"C:/hobby/karabas-go-core-quadspeccy/src/roms/48.rom"]
 FRAME_T = 71680
 ISR_T = 2000            # estimate of the ROM IM1 handler (keyboard scan)
+IM2_T = 4 + 19 + 10     # HALT NOP end + IM2 acknowledge + the handler (RET) of page 4
+PIC_T0 = 3584           # the 384x304 picture starts at host line 16 (16 x 224 T)
+ROW_T = 1792            # 8 lines a cell row
+WR_T = 20               # a write counted at the start of its instruction + this (safe side)
 W, H = 384, 304
 CUT_X, CUT_TOP = 12, 16  # the card shows x 12..371, y 16..303
 
@@ -50,6 +56,9 @@ class Z80:
         self.write_hook = None
         self.banks = [bytearray(0x4000) for _ in range(8)]   # RAM pages at #C000
         self.page = 0
+        self.im = 1
+        self.iff = 1
+        self.i = 0x3F
 
     # memory
     def rd(self, a):
@@ -329,7 +338,11 @@ class Z80:
         if op == 0x7B:
             self.sp = self.rw(self.fetchw()); return 20
         if op == 0x56:
-            return 8
+            self.im = 1; return 8
+        if op == 0x5E:
+            self.im = 2; return 8
+        if op == 0x47:
+            self.i = self.a; return 9
         if op == 0x79:
             self.port_out(self.getrp(0), self.a); return 12
         if op == 0xB0:
@@ -518,17 +531,66 @@ def main():
     frame_t0 = [0]
     anim = {"worst": 0, "frames": 0}
 
+    attr_cell = {}
+    for row in range(38):
+        for col in range(48):
+            pg, pix, att = cell_addr(col, row)
+            attr_cell[(0x4000 if pg == 5 else 0xC000) + att] = (row, col)
+    beam = {"on": False, "log": [], "snap": None, "margin": None, "late": 0, "frames": 0,
+            "bad": [], "saved": {}}
+
     def hook(a, t):
-        if a in (sym["for_cells.cb"] + 1, sym["for_cells.cb"] + 2):
+        if beam["on"] and (cpu.page == 4 or a < 0xC000) and a in attr_cell:
+            beam["log"].append((t + WR_T - frame_t0[0], a, cpu.rd(a)))
+        if a in (sym["for_cells.cb"] + 1, sym["for_cells.cb"] + 2,
+                 sym["bars_frame.sp"] + 1, sym["bars_frame.sp"] + 2):
             return                   # the self-modified CALL of for_cells
         if 0x5B00 <= a < 0x6000 or 0x7B00 <= a < 0x7F00 or 0x8000 <= a < sym["saved_sp"]:
             if len(bad) < 10:
                 bad.append((a, cpu.pc))
     cpu.write_hook = hook
 
+    VBAR, HBAR = sym["VBAR"], sym["HBAR"]
+
+    def check_beam_frame():
+        """the frame as the beam sees it: row r's attributes at T PIC_T0 + r * ROW_T"""
+        beam["frames"] += 1
+        seen = dict(beam["snap"])
+        for t, a, v in beam["log"]:
+            row = attr_cell[a][0]
+            margin = PIC_T0 + row * ROW_T - t
+            if beam["margin"] is None or margin < beam["margin"][0]:
+                beam["margin"] = (margin, row, beam["frames"])
+            if margin > 0:
+                seen[a] = v
+            else:
+                beam["late"] += 1
+        grid = [[0] * 48 for _ in range(38)]
+        for a, (row, col) in attr_cell.items():
+            grid[row][col] = seen[a]
+        hrows = [r for r in range(38) if all(grid[r][c] == HBAR for c in range(48))]
+        vcols = [c for c in range(48) if all(grid[r][c] in (VBAR, HBAR) for r in range(38))]
+        nv = sum(row.count(VBAR) for row in grid)
+        nh = sum(row.count(HBAR) for row in grid)
+        ok = len(hrows) == 1 and len(vcols) == 1 and nv == 37 and nh == 48
+        if not ok and len(beam["bad"]) < 5:
+            beam["bad"].append((beam["frames"], hrows, vcols, nv, nh))
+        h = hrows[0] if hrows else None
+        if h in (0, 1, 19, 37) and h not in beam["saved"]:
+            pg = pages()
+            pg = {5: bytearray(pg[5]), 4: bytearray(pg[4])}
+            for a, v in seen.items():
+                if a < 0xC000:
+                    pg[5][a - 0x4000] = v
+                else:
+                    pg[4][a - 0xC000] = v
+            path = os.path.join(HERE, "preview_4_beam_h%02d.png" % h)
+            write_png(picture(pg, True), path)
+            beam["saved"][h] = path
+
     script = {10: ("enter", "1_frame"), 30: ("enter", "2_text"), 50: ("enter", "3_colour"),
-              70: (None, "4_anim_a"), 80: (None, "4_anim_b"), 90: ("enter", "4_anim_c"),
-              110: ("space", "5_page1_again")}
+              70: (None, "4_anim_a"), 80: (None, "4_anim_b"), 130: ("enter", "4_anim_c"),
+              150: ("space", "5_page1_again")}
     frame = 0
     press_end = -1
     pngs = []
@@ -542,13 +604,22 @@ def main():
             sys.exit("runaway")
         if cpu.halted:
             cpu.halted = False
-            if sym["anim"] <= cpu.pc < sym["exit"] and frame_t0[0]:
+            if not cpu.iff:
+                sys.exit("HALT with interrupts off at %04X: hangs" % (cpu.pc - 1))
+            cpu.iff = 1 if cpu.im == 1 else 0   # ROM IM1 handler ends with EI, ours with RET only
+            in_anim = sym["anim"] <= cpu.pc < sym["exit"]
+            if in_anim and beam["on"]:
                 anim["frames"] += 1
                 anim["worst"] = max(anim["worst"], cpu.t - frame_t0[0])
+                check_beam_frame()
+            beam["on"] = in_anim
             frame += 1
             cpu.t = (cpu.t // FRAME_T + 1) * FRAME_T
             frame_t0[0] = cpu.t
-            cpu.t += ISR_T
+            cpu.t += IM2_T if cpu.im == 2 else ISR_T
+            if in_anim:
+                beam["log"] = []
+                beam["snap"] = {a: cpu.rd(a) for a in attr_cell}
             if frame == press_end:
                 st["key"] = None
             if frame in script:
@@ -574,8 +645,15 @@ def main():
     print("page 0 at #FF58 untouched: %s" % (page0[0x3F58:0x4000] == bytes(range(0xA8))))
     print("writes outside the video areas / variables: %s" % (
         "none" if not bad else ", ".join("%04X (pc %04X)" % b for b in bad)))
-    print("page 4 animation frame (%d frames, ROM IM1 handler counted as %d T): worst %d T of %d" % (
-        anim["frames"], ISR_T, anim["worst"], FRAME_T))
+    print("page 4 animation frame (%d frames, IM2 handler %d T): worst %d T of %d to the next HALT" % (
+        anim["frames"], IM2_T, anim["worst"], FRAME_T))
+    m = beam["margin"]
+    print("page 4 beam check (%d frames): worst margin of an attribute write ahead of the beam %d T "
+          "(row %d, frame %d), late writes %d" % (beam["frames"], m[0], m[1], m[2], beam["late"]))
+    print("page 4 bars whole and straight as the beam sees them: %s" % (
+        "all frames" if not beam["bad"] else "BAD %s" % beam["bad"]))
+    for h, path in sorted(beam["saved"].items()):
+        print("  beam view, horizontal bar in row %d: %s" % (h, path))
     print("code %d bytes" % len(code))
 
 
