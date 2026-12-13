@@ -11,7 +11,8 @@
 ; cell_addr below turns a cell (col 0..47, row 0..37) into its addresses; rows 0..7 = top
 ; lines, 8..31 = paper rows, 32..37 = bottom lines.
 ;
-; Pages (any key = next page, SPACE = mode off and back to BASIC):
+; Pages (ENTER or a key of A-G / W-T / P-Y / H-L = next page, Q = mode off and back
+; to BASIC):
 ;   1 frame: coloured ring of cells, corners, 8-point grid, row / column numbers,
 ;     yellow marks where the card's 360x288 window cuts (12 points left / right, 16 lines top)
 ;   2 text in every area: "384x304" big in the middle, TOP / BOTTOM / LEFT / RIGHT labels
@@ -19,6 +20,13 @@
 ;     FLASH on the last row
 ;   4 page 2 with a vertical and a horizontal bar of attributes moving over the whole screen
 ; After page 4 the demo starts again from page 1.
+;
+; Keys: only the half rows #FD (A S D F G), #FB (Q W E R T), #DF (P O I U Y) and #BF
+; (ENTER L K J H) are read, one row per IN. The DivGMX ZX video card takes its OSD keys
+; from the host's reads of single rows (CS + SS + M opens its menu, 5..8 / ENTER work in
+; it): the rows of CS, SS, M and 5..8 are never read, so the menu cannot open while the
+; demo runs. For the same reason the ROM IM1 handler (KEY-SCAN reads every row) never runs:
+; IM2 with a bare RET handler for the whole run, IM1 again only on the return to BASIC.
 ;
 ; Page 4 of the 128K memory holds the top and bottom lines: #7FFD = #14 (48 ROM, RAM page 4
 ; at #C000, screen in page 5) for the whole run, #10 again on exit. Code and stack below #C000.
@@ -47,23 +55,34 @@ IM2_HND   equ #BFBF
 ;----------------------------------------------------------------------------
 ; entry from BASIC: RANDOMIZE USR 32768
 start:
+        di                      ; no ROM IM1 handler (KEY-SCAN) from here on
         exx
         push hl                 ; H'L' must survive for the BASIC return
         exx
         ld (saved_sp),sp
         jr main
 
-; entry of the .sna (no BASIC behind it: SPACE resets the machine)
+; entry of the .sna (no BASIC behind it: Q resets the machine)
 sna_start:
         di
         ld sp,#7FF0
-        ld iy,#5C3A             ; the ROM IM1 handler writes via IY
-        im 1
+        ld iy,#5C3A
         ld a,1
         ld (from_sna),a
-        ei
 
 main:
+        ; IM2 for the whole run, every vector -> a bare RET (interrupts stay off after
+        ; it: every HALT is EI + HALT). The ROM IM1 handler would scan all keyboard rows.
+        ld hl,IM2_TAB
+        ld de,IM2_TAB+1
+        ld bc,256
+        ld (hl),high IM2_HND
+        ldir
+        ld a,#C9                ; RET
+        ld (IM2_HND),a
+        ld a,high IM2_TAB
+        ld i,a
+        im 2
         xor a
         out (#FE),a
         ; page 4 in and check that the paging works (a 48K-locked #7FFD would not)
@@ -124,8 +143,7 @@ pages:
         jr c,exit
 ;--- page 4: moving bars over page 2 ----------------------------------------------
 ; Interrupts in IM2 with a handler that is a bare RET (interrupts stay off after it): the
-; work starts ~35 T after INT instead of after the ROM handler, and runs with DI (it uses
-; SP to read the address table). bars_frame updates the screen in raster order, ahead of
+; work starts ~35 T after INT, and runs with DI (it uses SP to read the address table). bars_frame updates the screen in raster order, ahead of
 ; the beam (row r is shown from T 3584 + 1792 * r).
         call draw_p2
         ld bc,0                 ; vbuf = column 0 as it is (first "restore" puts it back)
@@ -146,18 +164,7 @@ pages:
         ld (h_new),a
         dec a
         ld (h_old),a            ; no old horizontal bar yet
-        call wait_release       ; (its HALTs need IM1: the IM2 handler leaves DI)
-        di
-        ld hl,IM2_TAB
-        ld de,IM2_TAB+1
-        ld bc,256
-        ld (hl),high IM2_HND
-        ldir
-        ld a,#C9                ; RET
-        ld (IM2_HND),a
-        ld a,high IM2_TAB
-        ld i,a
-        im 2
+        call wait_release
 anim:
         ei
         halt                    ; the IM2 handler returns with interrupts off
@@ -178,12 +185,6 @@ anim:
 .h:     ld (h_new),a
         call poll_key
         jr z,anim
-        push af
-        ld a,#3F                ; back to IM1 as BASIC has it
-        ld i,a
-        im 1
-        ei
-        pop af
         jp nc,pages             ; other key: start again from page 1
 
 ;--- exit: mode off, page 0, clean screen, back to BASIC --------------------------
@@ -210,46 +211,65 @@ exit:
         ldir
         ld a,7
         out (#FE),a             ; white border
-        call wait_release       ; do not leave SPACE pressed for BASIC
+        call wait_release       ; do not leave Q pressed for BASIC
+        di
+        ld a,#3F                ; IM1 and I as BASIC has them
+        ld i,a
+        im 1
         ld sp,(saved_sp)
         exx
         pop hl
         exx
         ld bc,0
+        ei
         ret
 
 ;----------------------------------------------------------------------------
-; keyboard
-; wait_key: wait until all keys are up, then for a key; CF = 1 if SPACE
+; keyboard: only the half rows #FD (A S D F G), #FB (Q W E R T), #DF (P O I U Y) and
+; #BF (ENTER L K J H), one row per IN; never the rows of CS / SS / M / 5..8 (the card's
+; OSD keys) and never several rows in one IN.
+; wait_key: wait until these keys are up, then for one of them; CF = 1 if Q
 wait_key:
         call wait_release
-.w:     halt
+.w:     ei
+        halt
         call poll_key
         jr z,.w
         ret
 
 wait_release:
+        ei
         halt
-        xor a
-        in a,(#FE)              ; all half rows
-        cpl
-        and #1F
+        call poll_key
         jr nz,wait_release
         ret
 
-; poll_key: ZF = 0 if any key is down; then CF = 1 if SPACE is down
+; poll_key: ZF = 0 if a key of the four rows is down; then CF = 1 if Q is down (A only)
 poll_key:
-        xor a
-        in a,(#FE)
+        push bc
+        ld a,#FB
+        in a,(#FE)              ; Q W E R T (Q = bit 0)
+        ld c,a
+        ld a,#FD
+        in a,(#FE)              ; A S D F G
+        and c
+        ld b,a
+        ld a,#DF
+        in a,(#FE)              ; P O I U Y
+        and b
+        ld b,a
+        ld a,#BF
+        in a,(#FE)              ; ENTER L K J H
+        and b
         cpl
         and #1F
-        ret z
-        ld a,#7F
-        in a,(#FE)              ; SPACE = bit 0 of #7FFE
+        jr z,.none              ; ZF = 1, CF = 0: no key
+        ld a,c
         cpl
-        and 1                   ; A = 1 if SPACE
-        rra                     ; CF = SPACE, A = 0
+        and 1                   ; A = 1 if Q
+        rra                     ; CF = Q, A = 0
         inc a                   ; ZF = 0 (a key is down), CF kept
+.none:  pop bc
         ret
 
 ;----------------------------------------------------------------------------
@@ -686,7 +706,8 @@ text1:
         db 10, 22, BRIGHT|6, "POINTS ON THE CARD:", 0
         db 10, 23, BRIGHT|6, "X 12 AND 371, LINE 16", 0
         db 10, 24, BRIGHT|6, "(360x288 OF 384x304)", 0
-        db 10, 28, 7, "KEY = NEXT  SPACE = EXIT", 0
+        db 9, 28, 7, "ENTER = NEXT          Q = EXIT", 0
+        db 9, 29, 7, "ALSO A-G, W-T, P-Y, H-L = NEXT", 0
         db #FF
 
 ;----------------------------------------------------------------------------
@@ -741,7 +762,8 @@ text2:
         db 13, 10, BRIGHT|7, "PENTAGON-1024SL/4096", 0
         db 16, 12, 7, "OUT (#EFF7),#40", 0
         db 12, 25, BRIGHT|4, "NO BORDER: ALL GRAPHICS", 0
-        db 12, 29, 7, "KEY = NEXT  SPACE = EXIT", 0
+        db 9, 29, 7, "ENTER = NEXT          Q = EXIT", 0
+        db 9, 30, 7, "ALSO A-G, W-T, P-Y, H-L = NEXT", 0
         db #FF
 
 ;----------------------------------------------------------------------------

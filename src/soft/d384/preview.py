@@ -4,8 +4,9 @@
 Runs the real code (d384.bin at #8000, labels from d384.sym) in a small Z80
 interpreter (only the instructions the demo uses) with a 48K ROM for the font
 at #3D00 and the 128K paging of #7FFD (RAM page at #C000; pages 5 and 2 are
-fixed at #4000 / #8000). HALT = one frame (the ROM IM1 handler is not run,
-its time is estimated). Keys are pressed by a script; before every key press
+fixed at #4000 / #8000). HALT = one frame; the interrupt there must
+go through the demo's IM2 table to a bare RET (an IM1 interrupt = the ROM handler
+with its KEY-SCAN of all rows is an error). Keys are pressed by a script; before every key press
 the full 384x304 picture is rendered to preview_<name>.png from page 5 and
 page 4 by the rules of the mode (independent of the demo's cell_addr), and
 preview_<name>_card.png marks the 360x288 window the card shows (12 points
@@ -16,6 +17,9 @@ the video areas (ROM, system variables), HALT with interrupts off, the page 4
 animation against the beam (every attribute write of cell row r before
 T 3584 + 1792 * r, the frame as the beam sees it: both bars whole and straight,
 preview_4_beam_h*.png), the clean return to BASIC (#EFF7 = 0, #7FFD = #10, SP, H'L').
+Keyboard: every IN from port #FE must read one allowed half row (high byte #FD
+#FB #DF #BF, never the rows of the card's OSD keys CS SS M 5..8), no instruction
+may run with interrupts on in IM1 or in the ROM, IM1 and I = #3F at the return.
 
 Usage: python -I preview.py [path/to/48.rom]
 """
@@ -28,7 +32,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROMS = [r"C:/hobby/tools/unreal/rom/48.rom", r"C:/hobby/tools/ZEsarUX/48.rom",
         r"C:/hobby/karabas-go-core-quadspeccy/src/roms/48.rom"]
 FRAME_T = 71680
-ISR_T = 2000            # estimate of the ROM IM1 handler (keyboard scan)
+ALLOWED_ROWS = {0xFD, 0xFB, 0xDF, 0xBF}
+KEYS = {"enter": (0xBF, 0), "q": (0xFB, 0), "a": (0xFD, 0), "p": (0xDF, 0), "w": (0xFB, 1),
+        "h": (0xBF, 4)}
 IM2_T = 4 + 19 + 10     # HALT NOP end + IM2 acknowledge + the handler (RET) of page 4
 PIC_T0 = 3584           # the 384x304 picture starts at host line 16 (16 x 224 T)
 ROW_T = 1792            # 8 lines a cell row
@@ -59,6 +65,7 @@ class Z80:
         self.im = 1
         self.iff = 1
         self.i = 0x3F
+        self.ei_delay = False       # no interrupt right after EI
 
     # memory
     def rd(self, a):
@@ -168,6 +175,7 @@ class Z80:
             self.f = self.szp(self.a)
 
     def step(self):
+        self.ei_delay = False
         op = self.fetch()
         x, y, z, p, q = op >> 6, (op >> 3) & 7, op & 7, (op >> 3) >> 1 & 3, (op >> 3) & 1
         t = 4
@@ -302,6 +310,7 @@ class Z80:
                     self.iff = 0
                 elif y == 7:
                     self.iff = 1
+                    self.ei_delay = True
                 else:
                     raise RuntimeError("opcode %02X at %04X" % (op, self.pc - 1))
             elif z == 4:
@@ -463,15 +472,19 @@ def main():
 
     st = {"eff7": 0, "7ffd": 0x10, "border": 7, "key": None}
 
+    rows_read = {}                   # high byte of every IN from #FE -> count
+
     def port_in(port):
         if port & 1:
             return 0xFF
-        v = 0xFF
         hi = port >> 8
-        if st["key"] == "enter" and not hi & 0x40:
-            v &= 0xFE
-        if st["key"] == "space" and not hi & 0x80:
-            v &= 0xFE
+        if port & 0xFF == 0xFE:
+            rows_read[hi] = rows_read.get(hi, 0) + 1
+        v = 0xFF
+        if st["key"]:
+            row, bit = KEYS[st["key"]]
+            if not hi & ~row & 0xFF:     # the key's row selected (its address bit 0)
+                v &= ~(1 << bit) & 0xFF
         return v
 
     cpu = None
@@ -588,16 +601,24 @@ def main():
             write_png(picture(pg, True), path)
             beam["saved"][h] = path
 
-    script = {10: ("enter", "1_frame"), 30: ("enter", "2_text"), 50: ("enter", "3_colour"),
-              70: (None, "4_anim_a"), 80: (None, "4_anim_b"), 130: ("enter", "4_anim_c"),
-              150: ("space", "5_page1_again")}
+    script = {10: ("enter", "1_frame"), 30: ("a", "2_text"), 50: ("p", "3_colour"),
+              70: (None, "4_anim_a"), 80: (None, "4_anim_b"), 130: ("h", "4_anim_c"),
+              150: ("q", "5_page1_again")}
     frame = 0
     press_end = -1
     pngs = []
     steps = 0
+    im1_risk = 0                     # instructions with an interrupt possible in IM1
+    rom_pc = set()                   # ROM addresses run by the demo
+    run_steps = 0
     while True:
         if cpu.pc == 0x2D2B and cpu.sp == ret_sp:
             break
+        if run_steps and cpu.iff and not cpu.ei_delay and cpu.im != 2:   # (before the first DI: BASIC)
+            im1_risk += 1
+        if cpu.pc < 0x4000:
+            rom_pc.add(cpu.pc)
+        run_steps += 1
         cpu.step()
         steps += 1
         if steps > 100_000_000:
@@ -606,7 +627,13 @@ def main():
             cpu.halted = False
             if not cpu.iff:
                 sys.exit("HALT with interrupts off at %04X: hangs" % (cpu.pc - 1))
-            cpu.iff = 1 if cpu.im == 1 else 0   # ROM IM1 handler ends with EI, ours with RET only
+            if cpu.im != 2:
+                sys.exit("interrupt in IM%d at %04X: the ROM IM1 handler (KEY-SCAN) would run" % (
+                    cpu.im, cpu.pc - 1))
+            vec = cpu.rw(cpu.i << 8 | 0xFF)
+            if vec < 0x4000 or cpu.rd(vec) != 0xC9:
+                sys.exit("IM2 vector %04X is not a RET" % vec)
+            cpu.iff = 0                          # the handler is a bare RET
             in_anim = sym["anim"] <= cpu.pc < sym["exit"]
             if in_anim and beam["on"]:
                 anim["frames"] += 1
@@ -616,7 +643,7 @@ def main():
             frame += 1
             cpu.t = (cpu.t // FRAME_T + 1) * FRAME_T
             frame_t0[0] = cpu.t
-            cpu.t += IM2_T if cpu.im == 2 else ISR_T
+            cpu.t += IM2_T
             if in_anim:
                 beam["log"] = []
                 beam["snap"] = {a: cpu.rd(a) for a in attr_cell}
@@ -654,6 +681,14 @@ def main():
         "all frames" if not beam["bad"] else "BAD %s" % beam["bad"]))
     for h, path in sorted(beam["saved"].items()):
         print("  beam view, horizontal bar in row %d: %s" % (h, path))
+    print("IM / I at the return: IM%d, I = #%02X%s" % (cpu.im, cpu.i,
+          "" if (cpu.im, cpu.i) == (1, 0x3F) else "  BAD"))
+    print("keyboard rows read (IN from #FE, high byte: count): %s -> %s" % (
+        ", ".join("#%02X: %d" % kv for kv in sorted(rows_read.items())),
+        "ok (only #FD #FB #DF #BF)" if set(rows_read) <= ALLOWED_ROWS else "BAD"))
+    print("instructions with an interrupt possible in IM1: %d%s; ROM code run: %s" % (
+        im1_risk, "" if im1_risk == 0 else "  BAD",
+        "none" if not rom_pc else "BAD " + " ".join("%04X" % a for a in sorted(rom_pc)[:10])))
     print("code %d bytes" % len(code))
 
 

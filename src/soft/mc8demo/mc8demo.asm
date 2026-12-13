@@ -4,12 +4,20 @@
 ; Layout as Timex hicolour: pixels at #4000-#57FF (usual ZX layout), the attribute
 ; of every pixel byte at the same offset + #2000 (#6000-#77FF).
 ;
-; Pages (any key = next page, SPACE = mode off and back to BASIC):
+; Pages (ENTER or a key of A-G / W-T / P-Y / H-L = next page, Q = mode off and back
+; to BASIC):
 ;   1 dashes with a per-line INK rainbow
 ;   2 raster bars: PAPER changes every scan line
 ;   3 text with a colour gradient across the scan lines of the letters
 ;   4 the raster bars of page 2 scrolling every frame behind black text
 ; After page 4 the demo starts again from page 1.
+;
+; Keys: only the half rows #FD (A S D F G), #FB (Q W E R T), #DF (P O I U Y) and #BF
+; (ENTER L K J H) are read, one row per IN. The DivGMX ZX video card takes its OSD keys
+; from the host's reads of single rows (CS + SS + M opens its menu, 5..8 / ENTER work in
+; it): the rows of CS, SS, M and 5..8 are never read, so the menu cannot open while the
+; demo runs. For the same reason the ROM IM1 handler (KEY-SCAN reads every row) never runs:
+; IM2 with a bare RET handler for the whole run, IM1 again only on the return to BASIC.
 ;
 ; Build: sjasmplus --sym=mc8demo.sym mc8demo.asm
 ;   -> mc8demo.tap (BASIC loader + CODE), mc8demo.sna (48K), mc8demo.bin (code only)
@@ -21,29 +29,42 @@ MC_ON     equ #20
 ATTR_OFS  equ #2000             ; attribute = pixel address + #2000
 FONT      equ #3D00-#100        ; ROM font, char code * 8 (codes from #20)
 BRIGHT    equ #40
+IM2_TAB   equ #BE00             ; IM2 vector table (257 x #BF) -> handler at #BFBF (RET)
+IM2_HND   equ #BFBF
 
         ORG #8000
 
 ;----------------------------------------------------------------------------
 ; entry from BASIC: RANDOMIZE USR 32768
 start:
+        di                      ; no ROM IM1 handler (KEY-SCAN) from here on
         exx
         push hl                 ; H'L' must survive for the BASIC return
         exx
         ld (saved_sp),sp
         jr main
 
-; entry of the .sna (no BASIC behind it: SPACE resets the machine)
+; entry of the .sna (no BASIC behind it: Q resets the machine)
 sna_start:
         di
         ld sp,#7FF0
-        ld iy,#5C3A             ; the ROM IM1 handler writes via IY
-        im 1
+        ld iy,#5C3A
         ld a,1
         ld (from_sna),a
-        ei
 
 main:
+        ; IM2, every vector -> a bare RET (interrupts stay off after it: every HALT
+        ; below is EI + HALT). The ROM IM1 handler would scan all keyboard rows.
+        ld hl,IM2_TAB
+        ld de,IM2_TAB+1
+        ld bc,256
+        ld (hl),high IM2_HND
+        ldir
+        ld a,#C9                ; RET
+        ld (IM2_HND),a
+        ld a,high IM2_TAB
+        ld i,a
+        im 2
         xor a
         out (#FE),a             ; black border
         call clear_all
@@ -83,7 +104,8 @@ pages:
         call print_list
         call wait_release
 anim:
-        halt
+        ei
+        halt                    ; the IM2 handler returns with interrupts off
         call fill_bars
         ld a,(phase)            ; bars move up one line a frame
         inc a
@@ -116,46 +138,65 @@ exit:
         ldir
         ld a,7
         out (#FE),a             ; white border
-        call wait_release       ; do not leave SPACE pressed for BASIC
+        call wait_release       ; do not leave Q pressed for BASIC
+        di
+        ld a,#3F                ; IM1 and I as BASIC has them
+        ld i,a
+        im 1
         ld sp,(saved_sp)
         exx
         pop hl
         exx
         ld bc,0
+        ei
         ret
 
 ;----------------------------------------------------------------------------
-; keyboard
-; wait_key: wait until all keys are up, then for a key; CF = 1 if SPACE
+; keyboard: only the half rows #FD (A S D F G), #FB (Q W E R T), #DF (P O I U Y) and
+; #BF (ENTER L K J H), one row per IN; never the rows of CS / SS / M / 5..8 (the card's
+; OSD keys) and never several rows in one IN.
+; wait_key: wait until these keys are up, then for one of them; CF = 1 if Q
 wait_key:
         call wait_release
-.w:     halt
+.w:     ei
+        halt
         call poll_key
         jr z,.w
         ret
 
 wait_release:
+        ei
         halt
-        xor a
-        in a,(#FE)              ; all half rows
-        cpl
-        and #1F
+        call poll_key
         jr nz,wait_release
         ret
 
-; poll_key: ZF = 0 if any key is down; then CF = 1 if SPACE is down
+; poll_key: ZF = 0 if a key of the four rows is down; then CF = 1 if Q is down (A only)
 poll_key:
-        xor a
-        in a,(#FE)
+        push bc
+        ld a,#FB
+        in a,(#FE)              ; Q W E R T (Q = bit 0)
+        ld c,a
+        ld a,#FD
+        in a,(#FE)              ; A S D F G
+        and c
+        ld b,a
+        ld a,#DF
+        in a,(#FE)              ; P O I U Y
+        and b
+        ld b,a
+        ld a,#BF
+        in a,(#FE)              ; ENTER L K J H
+        and b
         cpl
         and #1F
-        ret z
-        ld a,#7F
-        in a,(#FE)              ; SPACE = bit 0 of #7FFE
+        jr z,.none              ; ZF = 1, CF = 0: no key
+        ld a,c
         cpl
-        and 1                   ; A = 1 if SPACE
-        rra                     ; CF = SPACE, A = 0
+        and 1                   ; A = 1 if Q
+        rra                     ; CF = Q, A = 0
         inc a                   ; ZF = 0 (a key is down), CF kept
+.none:  pop bc
         ret
 
 ;----------------------------------------------------------------------------
@@ -382,14 +423,16 @@ text3:
         db 96, 2, 1, "EVERY SCAN LINE HAS ITS OWN", 0
         db 104, 2, 1, "INK: NOT POSSIBLE IN 8x8 MODE", 0
         db 128, 10, 2, "ZX SPECTRUM", 0
-        db 176, 3, 1, "ANY KEY = NEXT  SPACE = EXIT", 0
+        db 176, 3, 1, "ENTER = NEXT        Q = EXIT", 0
+        db 184, 1, 1, "ALSO A-G, W-T, P-Y, H-L = NEXT", 0
         db #FF
 
 text4:
         db 32, 9, 2, "MULTICOLOR 8x1", 0
         db 80, 6, 2, "RASTER  BARS", 0
         db 128, 4, 2, "PER LINE PAPER", 0
-        db 176, 3, 1, "ANY KEY = NEXT  SPACE = EXIT", 0
+        db 176, 3, 1, "ENTER = NEXT        Q = EXIT", 0
+        db 184, 1, 1, "ALSO A-G, W-T, P-Y, H-L = NEXT", 0
         db #FF
 
 ;----------------------------------------------------------------------------

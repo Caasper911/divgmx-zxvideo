@@ -3,15 +3,19 @@
 
 Runs the real code (mc8demo.bin at #8000, labels from mc8demo.sym) in a small
 Z80 interpreter (only the instructions the demo uses), with a 48K ROM loaded
-for the font at #3D00. HALT = one frame (the ROM IM1 handler is not run, its
-time is estimated). Keys are pressed by a script; before every key press the
+for the font at #3D00. HALT = one frame; the interrupt there must go through
+the demo's IM2 table to a bare RET (an IM1 interrupt = the ROM handler with its
+KEY-SCAN of all rows is an error). Keys are pressed by a script; before every key press the
 screen is rendered to preview_<n>.png with the multicolour 8x1 rule
 (pixel bit 1 = INK, 0 = PAPER of the attribute at pixel address + #2000) when
 #EFF7 bit 5 is set, else with the standard 8x8 attributes.
 
 Also checks the timing of the per-frame attribute rewrite of page 4 against
 the beam (Pentagon: screen line 0 starts 17988 T after INT, 224 T a line) and
-the clean return to BASIC (#EFF7 = 0, SP and H'L' restored).
+the clean return to BASIC (#EFF7 = 0, SP and H'L' restored, IM1 and I = #3F
+again), that every IN from port #FE reads one allowed half row (#FD #FB #DF
+#BF: never the rows of the card's OSD keys CS SS M 5..8), and that no
+instruction runs with interrupts on in IM1 or in the ROM while the demo runs.
 
 Usage: python -I preview.py [path/to/48.rom]
 """
@@ -24,7 +28,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROMS = [r"C:/hobby/tools/unreal/rom/48.rom", r"C:/hobby/tools/ZEsarUX/48.rom",
         r"C:/hobby/karabas-go-core-quadspeccy/src/roms/48.rom"]
 FRAME_T = 71680
-ISR_T = 2000            # estimate of the ROM IM1 handler (keyboard scan)
+IM2_T = 4 + 19 + 10     # HALT NOP end + IM2 acknowledge + the handler (RET)
+ALLOWED_ROWS = {0xFD, 0xFB, 0xDF, 0xBF}
+KEYS = {"enter": (0xBF, 0), "q": (0xFB, 0), "a": (0xFD, 0), "p": (0xDF, 0), "w": (0xFB, 1)}
 SCREEN_T0 = 17988       # Pentagon: T from INT to the first pixel of line 0
 LINE_T = 224
 
@@ -46,6 +52,10 @@ class Z80:
         self.t = 0
         self.halted = False
         self.write_hook = None
+        self.iff = 1
+        self.im = 1
+        self.i = 0x3F
+        self.ei_delay = False       # no interrupt right after EI
 
     # memory
     def rd(self, a):
@@ -149,6 +159,7 @@ class Z80:
             self.f = self.szp(self.a)
 
     def step(self):
+        self.ei_delay = False
         op = self.fetch()
         x, y, z, p, q = op >> 6, (op >> 3) & 7, op & 7, (op >> 3) >> 1 & 3, (op >> 3) & 1
         t = 4
@@ -283,6 +294,7 @@ class Z80:
                     self.iff = 0
                 elif y == 7:
                     self.iff = 1
+                    self.ei_delay = True
                 else:
                     raise RuntimeError("opcode %02X at %04X" % (op, self.pc - 1))
             elif z == 4:
@@ -319,7 +331,11 @@ class Z80:
         if op == 0x7B:
             self.sp = self.rw(self.fetchw()); return 20
         if op == 0x56:
-            return 8
+            self.im = 1; return 8
+        if op == 0x5E:
+            self.im = 2; return 8
+        if op == 0x47:
+            self.i = self.a; return 9
         if op == 0x79:
             self.port_out(self.getrp(0), self.a); return 12
         if op == 0xB0:
@@ -386,17 +402,19 @@ def main():
     mem[0x8000:0x8000 + len(code)] = code
 
     st = {"eff7": 0, "border": 7, "key": None}
-    # half rows: ENTER = #BFFE bit 0, SPACE = #7FFE bit 0
+    rows_read = {}                   # high byte of every IN from #FE -> count
 
     def port_in(port):
         if port & 1:
             return 0xFF
-        v = 0xFF
         hi = port >> 8
-        if st["key"] == "enter" and not hi & 0x40:
-            v &= 0xFE
-        if st["key"] == "space" and not hi & 0x80:
-            v &= 0xFE
+        if port & 0xFF == 0xFE:
+            rows_read[hi] = rows_read.get(hi, 0) + 1
+        v = 0xFF
+        if st["key"]:
+            row, bit = KEYS[st["key"]]
+            if not hi & ~row & 0xFF:     # the key's row selected (its address bit 0)
+                v &= ~(1 << bit) & 0xFF
         return v
 
     def port_out(port, v):
@@ -428,26 +446,41 @@ def main():
     cpu.write_hook = hook
 
     # script: frame -> (action, name). Snapshot first, then press.
-    script = {10: ("enter", "1_dashes"), 30: ("enter", "2_bars"), 50: ("enter", "3_text"),
-              70: (None, "4_anim_a"), 76: (None, "4_anim_b"), 82: ("enter", "4_anim_c"),
-              100: ("space", "5_page1_again")}
+    script = {10: ("enter", "1_dashes"), 30: ("a", "2_bars"), 50: ("p", "3_text"),
+              70: (None, "4_anim_a"), 76: (None, "4_anim_b"), 82: ("w", "4_anim_c"),
+              100: ("q", "5_page1_again")}
     frame = 0
     press_end = -1
     pngs = []
     steps = 0
+    im1_risk = 0                     # instructions with an interrupt possible in IM1
+    rom_pc = set()                   # ROM addresses run by the demo
     while True:
         if cpu.pc == 0x2D2B and cpu.sp == ret_sp:
             break
+        if steps and cpu.iff and not cpu.ei_delay and cpu.im != 2:   # (before the first DI: BASIC)
+            im1_risk += 1
+        if cpu.pc < 0x4000:
+            rom_pc.add(cpu.pc)
         cpu.step()
         steps += 1
         if steps > 50_000_000:
             sys.exit("runaway")
         if cpu.halted:
             cpu.halted = False
+            if not cpu.iff:
+                sys.exit("HALT with interrupts off at %04X: hangs" % (cpu.pc - 1))
+            if cpu.im != 2:
+                sys.exit("interrupt in IM%d at %04X: the ROM IM1 handler (KEY-SCAN) would run" % (
+                    cpu.im, cpu.pc - 1))
+            vec = cpu.rw(cpu.i << 8 | 0xFF)
+            if vec < 0x4000 or cpu.rd(vec) != 0xC9:
+                sys.exit("IM2 vector %04X is not a RET" % vec)
+            cpu.iff = 0                      # the handler is a bare RET
             frame += 1
             cpu.t = (cpu.t // FRAME_T + 1) * FRAME_T
             frame_t0[0] = cpu.t
-            cpu.t += ISR_T
+            cpu.t += IM2_T
             st["anim"] = sym["anim"] <= cpu.pc < sym["exit"]
             if st["anim"]:
                 late["frames"] += 1
@@ -469,9 +502,17 @@ def main():
     print("returned to BASIC at frame %d: #EFF7 = #%02X, border %d, SP %s, H'L' %s, #5800 = #%02X" % (
         frame, st["eff7"], st["border"], "ok" if cpu.sp == ret_sp else "BAD %04X" % cpu.sp,
         "ok" if (cpu.alt[6], cpu.alt[7]) == (0x10, 0x2E) else "BAD", mem[0x5800]))
+    print("IM / I at the return: IM%d, I = #%02X%s" % (cpu.im, cpu.i,
+          "" if (cpu.im, cpu.i) == (1, 0x3F) else "  BAD"))
+    print("keyboard rows read (IN from #FE, high byte: count): %s -> %s" % (
+        ", ".join("#%02X: %d" % kv for kv in sorted(rows_read.items())),
+        "ok (only #FD #FB #DF #BF)" if set(rows_read) <= ALLOWED_ROWS else "BAD"))
+    print("instructions with an interrupt possible in IM1: %d%s; ROM code run: %s" % (
+        im1_risk, "" if im1_risk == 0 else "  BAD",
+        "none" if not rom_pc else "BAD " + " ".join("%04X" % a for a in sorted(rom_pc)[:10])))
     m, y = late["worst"]
-    print("page 4 attribute rewrite (%d frames, ROM IM1 handler counted as %d T): worst margin "
-          "to the beam %d T (line %d)%s" % (late["frames"], ISR_T, m, y, "" if m > 0 else "  LATE!"))
+    print("page 4 attribute rewrite (%d frames, IM2 handler %d T): worst margin "
+          "to the beam %d T (line %d)%s" % (late["frames"], IM2_T, m, y, "" if m > 0 else "  LATE!"))
     print("code %d bytes" % len(code))
 
 
