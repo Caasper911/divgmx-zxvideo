@@ -1,8 +1,8 @@
-; d512x384 - "512x384" demo for the DivGMX ZX video card (OSD "1024x768" = "+512x384")
+; d512x384 - "512x384" demo for the DivGMX ZX video card (OSD "512x384" = On)
 ;
 ; The host runs plain Pentagon 512x192: OUT (#EFF7),#02 (colour 8x8; mono with the card's
 ; OSD "512x192" = Mono) or #22 (512 multicolour, attributes 8x1), #00 off. The card set to
-; "+512x384" shows 384 lines: final line Y (0..383) = 512x192 line Y >> 1 of screen 5 when Y
+; "512x384" shows 384 lines: final line Y (0..383) = 512x192 line Y >> 1 of screen 5 when Y
 ; is even, of screen 7 when Y is odd. The host never switches screens (#7FFD D3 = 0).
 ;   pixels of a screen: every 16-point cell of a row = byte +#0000+a (left 8 points), then
 ;           byte +#2000+a (right 8 points), a = usual ZX pixel offset (0..#17FF)
@@ -1579,7 +1579,7 @@ text1:
         db 3, 31, 0, "EVEN LINES", 0
         db 3, 45, 0, "COLUMNS 1:1", 0
         db 13, 3, 0, "ODD LINES = SCREEN 7 ONLY, EVEN LINES = SCREEN 5 ONLY", 0
-        db 44, 1, 0, "CARD AT 720x576 (NOT +512x384): ONLY SCREEN 5, EVEN LINES", 0
+        db 44, 1, 0, "OSD 512x384 OFF: ONLY SCREEN 5 (EVEN LINES) IS SHOWN", 0
         db 46, 6, 0, "ANY KEY = NEXT SCREEN               SPACE = EXIT TO BASIC", 0
         db #FF
 
