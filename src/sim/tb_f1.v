@@ -124,6 +124,7 @@ reg opt_pal = 0, opt_timex = 0;
 reg [23:0] exp_set;
 reg ul = 0;                      // +mode=300: ULA+
 reg fcm = 0;                     // +mode=501: FlashColor
+reg r384 = 0;                    // +mode=600 / 601: 384x304 (601 with multicolour)
 reg gs = 0;                      // +mode=200: gigascreen (noflic)
 reg [7:0] m7 [0:16383];
 reg [11:0] tpal [0:15];         // palette model {R, G, B}
@@ -160,6 +161,7 @@ initial begin
 	if (mode == 200) begin gs = 1; mode = 0; end
 	if (mode == 300) begin ul = 1; mode = 0; end
 	if (mode == 501) begin fcm = 1; mode = 0; end
+	if (mode == 600 || mode == 601) r384 = 1;
 	opt_timex = (mode == 1 || mode == 2 || mode == 6);
 	// +mode=400: 512x192 colour (#EFF7 D1, blank flash = default Colour); 401: 512x192 mono (flash record)
 	opt_pal = !opt_timex;
@@ -181,6 +183,7 @@ initial begin
 	if (mode == 16) io_write(16'hEFF7, 8'h01);
 	else if (mode == 400 || mode == 401) io_write(16'hEFF7, 8'h02);
 	else if (mode == 500) io_write(16'hEFF7, 8'h20);
+
 	else if (opt_timex) io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
 	if (opt_pal) begin
 		pal_write(12'h3C9); tpal[7] = 12'h3C9;            // border 7 on the output
@@ -210,6 +213,7 @@ initial begin
 	if (gs) gs_run;
 	if (ul) ul_run;
 	if (fcm) fc_run;
+	if (r384) r384_run;
 	if (opt_pal) begin
 		wait_ft(CAP, 50 * 224 + 20);
 		io_write(16'h00FE, 8'd2);
@@ -319,8 +323,8 @@ always @(posedge clk_sys) if (u_core.dos) dos_seen = 1;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
 	#1;
-	if (osd || gs || ul || fcm) cap_frame = 9999;
-	wait (!osd && !gs && !ul && !fcm && cap == 2);
+	if (osd || gs || ul || fcm || r384) cap_frame = 9999;
+	wait (!osd && !gs && !ul && !fcm && !r384 && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
 		mode == 6 ? "out/f1_m6.ppm" : mode == 400 ? "out/f1_m400.ppm" : mode == 401 ? "out/f1_m401.ppm" : mode == 500 ? "out/f1_m500.ppm" :
 		"out/f1_m16.ppm", "w");
@@ -376,7 +380,7 @@ end
 
 // ---------------------------------------------------------------- +mode=100: the OSD
 reg [7:0] ofont [0:767];
-reg [7:0] otext [0:383];
+reg [7:0] otext [0:511];
 initial begin $readmemh("osd_font.hex", ofont); $readmemh("osd_text.hex", otext); end
 reg [63:0] tval [1:11];
 function [7:0] ochar(input integer row, input integer col);
@@ -676,6 +680,65 @@ task fc_run;
 				end
 			end
 		if (bad) osd_fail("FlashColor picture"); else $display("flashcolor: all paper points right");
+		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
+		$finish;
+	end
+endtask
+
+// ---------------------------------------------------------------- +mode=600 / 601: 384x304
+// Page 4 filled whole (#C000 with #7FFD = 4), page 5 as mode 0; every point of the 720x576 window is checked:
+// output (x, y) = host line 32 + y / 2, T 42 + x / 4; cell k = (T - 68) / 4 (-7..38): paper columns 0..31 (A13 = 1),
+// right 32.. (hcol 08..), left < 0 (hcol 18..); v = line - 80 (paper 0..191, bottom 192..), above the paper
+// line + 240; pixel {A13, v as the screen address, hcol}, attribute {A13, 1, paper line, 0, v[7:3], hcol}; paper
+// lines page 5, the others page 4; 601: the paper as multicolour (#4000 / #6000).
+function [23:0] exp384(input integer x, input integer yy);
+	integer L, T, k, p, v;
+	reg vp, a13;
+	reg [4:0] hc;
+	reg [12:0] pa, aa;
+	reg [13:0] po, ao;
+	reg [7:0] pb, ab;
+	begin
+		L = 32 + yy / 2; T = 42 + x / 4;
+		k = (T - 68 + 32) / 4 - 8;
+		p = ((T - 68 + 32) % 4) * 2 + (x % 4) / 2;
+		v = (L >= 80) ? L - 80 : L + 240;
+		vp = (L >= 80 && L < 272);
+		a13 = (k >= 0 && k <= 31);
+		hc = a13 ? k : (k < 0) ? (5'h18 + (k + 8)) : (5'h08 + (k - 32));
+		pa = {v[7:6], v[2:0], v[5:3], hc};
+		aa = {1'b1, vp, 1'b0, v[7:3], hc};
+		if (mode == 601 && a13 && vp) begin po = {1'b0, pa}; ao = {1'b1, pa}; end
+		else begin po = {a13, pa}; ao = {a13, aa}; end
+		pb = vp ? m5[po] : m4[po];
+		ab = vp ? m5[ao] : m4[ao];
+		exp384 = zx_rgb(pb[7 - p] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]});
+	end
+endfunction
+integer xx3, yy3;
+task r384_run;
+	begin
+		io_write(16'hEFF7, (mode == 601) ? 8'h60 : 8'h40);   // after the palette writes (no border in 384x304)
+		io_write(16'h7FFD, 8'h04);
+		for (i = 0; i < 16384; i = i + 1) begin m4[i] = (i * 7 + (i >> 8) * 3 + 5) & 8'h7F; mem_write(16'hC000 + i, m4[i]); end
+		io_write(16'h7FFD, 8'h00);
+		$display("384: page 4 written by frame %0d", tb_frame);
+		cap = 0; cap_frame = tb_frame + 2;
+		wait (cap == 2);
+		save_ppm(mode == 600 ? "out/f1_m600.ppm" : "out/f1_m601.ppm");
+		bad = 0;
+		for (yy3 = 0; yy3 < 576; yy3 = yy3 + 1)
+			for (xx3 = 0; xx3 < 720; xx3 = xx3 + 1) begin
+				want = exp384(xx3, yy3);
+				got = img[yy3 * 720 + xx3];
+				if (got !== want) begin
+					if (bad < 5) $display("384 mismatch: x %0d y %0d got %h want %h", xx3, yy3, got, want);
+					bad = bad + 1;
+				end
+			end
+		$display("sdram: %0d reads, late groups %0d, lost writes %0d", u_sdram.reads, u_core.sd_late, u_core.sd_overflow);
+		if (u_core.sd_late != 0 || u_core.sd_overflow) osd_fail("SDRAM late / lost");
+		if (bad) osd_fail("384x304 picture"); else $display("384: all 720x576 points right");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end

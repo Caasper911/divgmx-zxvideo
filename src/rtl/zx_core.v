@@ -96,6 +96,7 @@ wire ulap = ulap_on && !set[16];         // ULA+ palette in use
 wire opt_512 = (set[18:17] != 2'd2);     // 512x192 allowed (0 colour, 1 mono, 2 off)
 wire m512 = opt_512 && peff7[1] && !(opt_m16 && peff7[0]);
 wire mc8 = peff7[5];                     // multicolour 8x1 (16C and 512 come first in the renderer)
+wire m384 = peff7[6];                    // 384x304 (16C and 512 come first)
 wire opt_fc = set[19];                   // FlashColor
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
@@ -143,7 +144,7 @@ end
 wire [14:0] lb_rgb = {csum(c1q[11:8], c2q[11:8], mix1), csum(c1q[7:4], c2q[7:4], mix1),
 	csum(c1q[3:0], c2q[3:0], mix1)};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .m512(m512), .m512_mono(set[17]), .mc8(mc8), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .m512(m512), .m512_mono(set[17]), .mc8(mc8), .m384(m384), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
 	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
