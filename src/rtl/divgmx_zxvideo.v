@@ -1,6 +1,6 @@
 // DivGMX ZX video card: top level, board DivGMX rev.A (EP4CE10E22C8).
 // The card listens on the ZX bus (buffers towards the FPGA, open-drain outputs released, ROM transistor off);
-// the only output: the answer to an IN of the ULA+ data port #FF3B (with ULA+ on in the OSD). Pentagon / Timex / 16-colour screen + border, HDMI 720x576 locked to the host
+// the only output: the answer to an IN of the ULA+ data port #FF3B (with ULA+ on in the OSD). Pentagon / Timex / 16-colour screen + border, HDMI 720x576 (16C full screen: 1024x768) locked to the host
 // frame; SDRAM = shadow of the host RAM.
 module divgmx_zxvideo (
 	input  wire        CLK_50MHZ,
@@ -72,9 +72,24 @@ assign OUT_L = 1'b0;  assign OUT_R = 1'b0;
 
 
 // ---------------------------------------------------------------- clocks
-wire clk_pix, clk_tmds, clk_sys, clk_sdr, locked;
-pll u_pll (.clk50(CLK_50MHZ), .clk_pix(clk_pix), .clk_tmds(clk_tmds), .clk_sys(clk_sys), .clk_sdr(clk_sdr),
-	.locked(locked));
+wire clk_pix27, clk_tmds135, clk_sys, clk_sdr, clk_tmds270, locked;
+pll u_pll (.clk50(CLK_50MHZ), .clk_pix(clk_pix27), .clk_tmds(clk_tmds135), .clk_sys(clk_sys), .clk_sdr(clk_sdr),
+	.clk_tmds2(clk_tmds270), .locked(locked));
+
+// HDMI clocks: 27 / 135 MHz (720x576), 54 / 270 MHz (16C 1024x768, full from zx_core), switched by the global
+// clock control blocks (a glitch at the switch only breaks the picture the monitor resyncs to anyway)
+wire full;
+wire clk_pix, clk_tmds;
+altclkctrl #(
+	.clock_type("GLOBAL CLOCK"), .intended_device_family("Cyclone IV E"), .ena_register_mode("none"),
+	.implement_in_les("OFF"), .number_of_clocks(2), .use_glitch_free_switch_over_implementation("OFF"),
+	.width_clkselect(1), .lpm_type("altclkctrl")
+) u_clk_pix (.inclk({clk_sdr, clk_pix27}), .clkselect(full), .ena(1'b1), .outclk(clk_pix));
+altclkctrl #(
+	.clock_type("GLOBAL CLOCK"), .intended_device_family("Cyclone IV E"), .ena_register_mode("none"),
+	.implement_in_les("OFF"), .number_of_clocks(2), .use_glitch_free_switch_over_implementation("OFF"),
+	.width_clkselect(1), .lpm_type("altclkctrl")
+) u_clk_tmds (.inclk({clk_tmds270, clk_tmds135}), .clkselect(full), .ena(1'b1), .outclk(clk_tmds));
 
 // DRAM_CLK = clk_sdr through a DDIO output (rising edge in the middle of the commands put out on the falling edge)
 altddio_out #(
@@ -102,7 +117,7 @@ zx_core u_core (
 	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
 	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET), .ul_oe(ul_oe), .ul_dout(ul_dout),
 	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(DATA0),
-	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .dbg_h(), .dbg_v(), .dbg_locked()
+	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .full(full), .dbg_h(), .dbg_v(), .dbg_locked()
 );
 
 dvi_out u_dvi (

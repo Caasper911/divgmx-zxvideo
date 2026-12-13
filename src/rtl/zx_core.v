@@ -1,13 +1,17 @@
 // The card without board specifics (PLL, TMDS pins): bus listener, host time base, video RAM, renderer,
 // line buffer, 720x576 output with genlock. Locked to a host: the ZX picture (host lines 32..319, each twice,
 // one host line behind); no host: the Ф0 test picture at 50 Hz.
+// 16C 1024x768 (OSD item, 16 colours on): the output switches to 1024x768 at 54 MHz (full = 1: the top selects
+// clk_pix 54 / TMDS 270 MHz): the 16C paper x 4 without border, lines fetched from the SDRAM by full16 (frame
+// locked to the host, the lines are read at output time).
 module zx_core #(
 	parameter FETCH_LEAD = 3,
 	parameter SDRAM_INIT = 8192,   // power-up wait of the SDRAM in 54 MHz clocks (shorter in simulation)
-	parameter MS = 108000          // clk_sys clocks a millisecond for the OSD timers (shorter in simulation)
+	parameter MS = 108000,         // clk_sys clocks a millisecond for the OSD timers (shorter in simulation)
+	parameter FULL_FR = 8          // 16C 1024x768 switches after this many frames in a row
 ) (
 	input  wire        clk_sys,      // 108 MHz
-	input  wire        clk_pix,      // 27 MHz, same PLL
+	input  wire        clk_pix,      // 27 MHz (54 MHz while full), same PLL
 	input  wire        clk_sdr,      // 54 MHz, same PLL (DRAM_CLK made outside from it)
 	input  wire        bus_clk,
 	input  wire        bus_nint,
@@ -30,9 +34,10 @@ module zx_core #(
 	output reg  [7:0]  r = 8'd0,
 	output reg  [7:0]  g = 8'd0,
 	output reg  [7:0]  b = 8'd0,
-	output wire        hs,
-	output wire        vs,
-	output wire        de,
+	output reg         hs = 1'b1,
+	output reg         vs = 1'b1,
+	output reg         de = 1'b0,
+	output reg         full = 1'b0,  // 16C 1024x768 output: clk_pix 54 MHz
 	// SDRAM
 	inout  wire [7:0]  dram_dq,
 	output wire [12:0] dram_a,
@@ -98,15 +103,32 @@ wire m512 = opt_512 && peff7[1] && !(opt_m16 && peff7[0]);
 wire mc8 = peff7[5];                     // multicolour 8x1 (16C and 512 come first in the renderer)
 wire m384 = peff7[6];                    // 384x304 (16C and 512 come first)
 wire opt_fc = set[19];                   // FlashColor
+wire m16_on = opt_m16 && peff7[0];
+// 16C 1024x768: on / off after FULL_FR frames in a row with the other state wanted (a program switching 16C
+// back and forth must not make the monitor resync all the time); off at once without the host
+wire full_want = set[20] && m16_on && locked;
+reg [3:0] full_cnt = 4'd0;
+always @(posedge clk_sys) begin
+	if (!locked) begin
+		full <= 1'b0; full_cnt <= 4'd0;
+	end else if (frame_tick) begin
+		if (full_want == full) full_cnt <= 4'd0;
+		else if (full_cnt == FULL_FR - 1) begin full <= full_want; full_cnt <= 4'd0; end
+		else full_cnt <= full_cnt + 4'd1;
+	end
+end
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
-// the mode shown in the OSD status row
-wire [2:0] mode = (opt_m16 && peff7[0]) ? 3'd4 : m512 ? 3'd7 : nofl_on ? 3'd5 : ulap ? 3'd6 : !opt_timex ? 3'd0 : pff[2] ? 3'd3 : pff[1] ? 3'd2 :
-	pff[0] ? 3'd1 : 3'd0;
+// the mode shown in the OSD status row (8: 16C 1024x768)
+wire [3:0] mode = full ? 4'd8 : (opt_m16 && peff7[0]) ? 4'd4 : m512 ? 4'd7 : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
+	pff[0] ? 4'd1 : 4'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
-wire sd_rd, sd_done, sd_ready, sd_req, sd_we, sd_ack;
-wire [16:0] sd_raddr, sd_addr;
+wire sd_rd, sd_done, sd_ready, sd_req, sd_we, sd_ack, r_sd_rd, f_sd_rd, f_busy;
+wire [16:0] sd_raddr, sd_addr, r_sd_addr, f_sd_addr;
+// reads: the renderer, or full16 (16C 1024x768: the renderer then has no SDRAM mode)
+assign sd_rd = r_sd_rd | f_sd_rd;
+assign sd_raddr = f_busy ? f_sd_addr : r_sd_addr;
 wire [7:0] sd_rdata, sd_wdata, sd_q;
 wire [15:0] sd_late;
 wire sd_overflow;
@@ -144,13 +166,25 @@ end
 wire [14:0] lb_rgb = {csum(c1q[11:8], c2q[11:8], mix1), csum(c1q[7:4], c2q[7:4], mix1),
 	csum(c1q[3:0], c2q[3:0], mix1)};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(opt_m16 && peff7[0]), .m512(m512), .m512_mono(set[17]), .mc8(mc8), .m384(m384), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
-	.sd_rd(sd_rd), .sd_addr(sd_raddr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(m16_on && !full), .m512(m512), .m512_mono(set[17]), .mc8(mc8), .m384(m384 && !full), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.sd_rd(r_sd_rd), .sd_addr(r_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
 // palette: looked up as the renderer writes the line buffer (a change shows from that host T state on)
 zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
-	.ridx(lb_wd[9:6]), .rgb(pc1), .ridx2(lb_wd[3:0]), .rgb2(pc2));
+	.ridx(lb_wd[9:6]), .rgb(pc1), .ridx2(lb_wd[3:0]), .rgb2(pc2), .ridx3(f_pidx), .rgb3(f_prgb));
+
+// 16C 1024x768: line fetch from the SDRAM into the 1024x768 line buffer
+wire fr_tg;
+wire [7:0] fr_y;
+wire [3:0] f_pidx;
+wire [11:0] f_prgb;
+wire fb_we;
+wire [8:0] fb_waddr;
+wire [11:0] fb_wd;
+full16 u_full (.clk(clk_sys), .req_tg(fr_tg), .req_y(fr_y), .scr(p7ffd[3]), .sd_rd(f_sd_rd), .sd_addr(f_sd_addr),
+	.sd_done(sd_done), .sd_data(sd_rdata), .busy(f_busy), .pidx(f_pidx), .prgb(f_prgb), .fb_we(fb_we),
+	.fb_addr(fb_waddr), .fb_data(fb_wd));
 zx_ulapal u_ulapal (.clk(clk_sys), .we(up_we), .widx(up_idx), .wd(up_d),
 	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2), .ridx3(up_reg[5:0]), .q3(up_q3));
 
@@ -161,41 +195,70 @@ always @(posedge clk_sys)
 	ul_dout <= (up_reg[7:6] == 2'b00) ? up_q3 : (up_reg == 8'h40) ? up_mode : up_last;
 assign ul_oe = !set[16] && !bus_niorq && !bus_nrd && bus_nm1 && bus_a == 16'hFF3B;
 
-// genlock event: host line 33 + shift Y, T 0 (line 32 + shift Y is complete in the line buffer)
-wire [8:0] ev_line = 9'd33 + {{4{vsh[4]}}, vsh};
+// genlock event: host line 33 + shift Y, T 0 (line 32 + shift Y is complete in the line buffer); 16C 1024x768:
+// host line FULL_EV (the output paper, 768 lines = 284 host lines, ends before the next INT)
+localparam FULL_EV = 9'd30;
+wire [8:0] ev_line = full ? FULL_EV : 9'd33 + {{4{vsh[4]}}, vsh};
 reg sync_tg = 1'b0;
 always @(posedge clk_sys) if (t_tick && locked && line == ev_line && hpos == 9'd0) sync_tg <= ~sync_tg;
 
 // ---------------------------------------------------------------- clk_pix: output side
 reg [2:0] sync_s = 3'd0;
-reg [1:0] lock_s = 2'd0;
+reg [1:0] lock_s = 2'd0, full_s = 2'd0;
 always @(posedge clk_pix) begin
 	sync_s <= {sync_s[1:0], sync_tg};
 	lock_s <= {lock_s[0], locked};
+	full_s <= {full_s[0], full};
 end
+wire p_full = full_s[1];
 wire host = lock_s[1];
 wire sync_ev = host && (sync_s[2] != sync_s[1]);
 
 wire [9:0] h, v;
 wire frame_start;
 // the event reaches clk_pix ~3 clocks after the host position: target h = 3
-video_timing #(.TARGET_H(3), .TARGET_V(0)) u_timing (.clk(clk_pix), .long_frame(host), .sync_ev(sync_ev),
-	.h(h), .v(v), .hs(hs), .vs(vs), .de(de), .frame_start(frame_start));
+wire hs7, vs7, de7;
+video_timing #(.TARGET_H(3), .TARGET_V(0)) u_timing (.clk(clk_pix), .long_frame(host), .sync_ev(sync_ev && !p_full),
+	.h(h), .v(v), .hs(hs7), .vs(vs7), .de(de7), .frame_start(frame_start));
+
+// 16C 1024x768: output line xv shows 16C line xv / 4, point xh / 4; line y + 1 (line 0: at line 768) is asked
+// for at the start of line 4 y into the other buffer half (full16 takes ~30 us of the 95 us)
+wire [10:0] xh;
+wire [9:0] xv;
+wire hsx, vsx, dex;
+video_timing_xga #(.TARGET_H(3), .TARGET_V(0)) u_timing_x (.clk(clk_pix), .sync_ev(sync_ev && p_full),
+	.h(xh), .v(xv), .hs(hsx), .vs(vsx), .de(dex));
+reg fr_tg_r = 1'b0;
+reg [7:0] fr_y_r = 8'd0;
+always @(posedge clk_pix) if (p_full && xh == 11'd0) begin
+	if (xv == 10'd768) begin fr_y_r <= 8'd0; fr_tg_r <= ~fr_tg_r; end
+	else if (xv < 10'd764 && xv[1:0] == 2'd0) begin fr_y_r <= xv[9:2] + 8'd1; fr_tg_r <= ~fr_tg_r; end
+end
+assign fr_tg = fr_tg_r;
+assign fr_y = fr_y_r;
+reg [11:0] fbuf [0:511];
+reg [11:0] fb_q = 12'd0;
+always @(posedge clk_sys) if (fb_we) fbuf[fb_waddr] <= fb_wd;
+always @(posedge clk_pix) fb_q <= fbuf[{xv[2], xh[9:2]}];
+
+wire hs_n = p_full ? hsx : hs7;
+wire vs_n = p_full ? vsx : vs7;
+wire de_n = p_full ? dex : de7;
 assign dbg_h = h;
 assign dbg_v = v;
 assign dbg_locked = host;
 
 // OSD state into clk_pix (changes rarely: a bit skew lasts one clock)
-reg [33:0] osd_s1 = 34'd0, osd_s2 = 34'd0;
+reg [34:0] osd_s1 = 35'd0, osd_s2 = 35'd0;
 always @(posedge clk_pix) begin
 	osd_s1 <= {osd_on, sel, set, sv_st, mode};
 	osd_s2 <= osd_s1;
 end
-wire p_on = osd_s2[33];
-wire [3:0] p_sel = osd_s2[32:29];
-wire [23:0] p_set = osd_s2[28:5];
-wire [1:0] p_sv = osd_s2[4:3];
-wire [2:0] p_mode = osd_s2[2:0];
+wire p_on = osd_s2[34];
+wire [3:0] p_sel = osd_s2[33:30];
+wire [23:0] p_set = osd_s2[29:6];
+wire [1:0] p_sv = osd_s2[5:4];
+wire [3:0] p_mode = osd_s2[3:0];
 wire signed [4:0] p_hsh = p_set[7:3], p_vsh = p_set[12:8];
 wire [1:0] p_scl = p_set[14:13];
 
@@ -220,11 +283,22 @@ wire [7:0] lr = lv8(lb_q[14:10]), lg = lv8(lb_q[9:5]), lb = lv8(lb_q[4:0]);
 function [7:0] scan(input [7:0] x, input [1:0] m);
 	scan = (m == 2'd1) ? x - {2'b00, x[7:2]} : (m == 2'd2) ? {1'b0, x[7:1]} : x;
 endfunction
-wire [1:0] scl_now = v[0] ? p_scl : 2'd0;
-wire [23:0] pic = host ? {scan(lr, scl_now), scan(lg, scl_now), scan(lb, scl_now)} : {tr, tg, tb};
+wire [1:0] scl_now = (p_full ? xv[0] : v[0]) ? p_scl : 2'd0;
+wire [7:0] fr = {2{fb_q[11:8]}}, fg = {2{fb_q[7:4]}}, fbb = {2{fb_q[3:0]}};
+wire [23:0] pic = p_full ? {scan(fr, scl_now), scan(fg, scl_now), scan(fbb, scl_now)} :
+	host ? {scan(lr, scl_now), scan(lg, scl_now), scan(lb, scl_now)} : {tr, tg, tb};
+// the OSD window (512 x 240 at 104, 176 of 720x576) centred on 1024x768: coordinates - (152, 96)
+wire [10:0] oxh = xh - 11'd152;
+wire [9:0] oxv = xv - 10'd96;
+wire [9:0] o_h = !p_full ? h : (xh >= 11'd152 && xh < 11'd1176) ? oxh[9:0] : 10'h3FF;
+wire [9:0] o_v = !p_full ? v : (xv >= 10'd96) ? oxv : 10'h3FF;
 wire [23:0] orgb;
-osd_draw u_osd (.clk(clk_pix), .h(h), .v(v), .on(p_on), .sel(p_sel), .set(p_set), .sv_st(p_sv), .locked(host),
+osd_draw u_osd (.clk(clk_pix), .h(o_h), .v(o_v), .on(p_on), .sel(p_sel), .set(p_set), .sv_st(p_sv), .locked(host),
 	.mode(p_mode), .pic(pic), .rgb(orgb));
-always @* {r, g, b} = orgb;
+// one register stage before the TMDS encoders (54 MHz in 1024x768): picture and syncs together
+always @(posedge clk_pix) begin
+	{r, g, b} <= orgb;
+	hs <= hs_n; vs <= vs_n; de <= de_n;
+end
 
 endmodule
