@@ -20,6 +20,8 @@
 // 512x192 (Pentagon, #EFF7 D1; m512): every 16 points two bytes: points #0000 with attribute #1800, then points
 // #2000 with attribute #3800 (the standard offsets); colour: ink / paper of each 8x8 cell (FLASH, BRIGHT, ULA+ as
 // usual), mono: white on black. 4 points a T state, like hires.
+// 512 multicolour (Pentagon 4096: #EFF7 D1 + D5, colour): points as 512x192 (#0000, #2000 of page 5 / 7), the
+// attribute of every point byte from page 4 / 6 at the same address (#0000 / #2000, the SDRAM path of 16 colours).
 // Multicolour 8x1 (Pentagon 1024SL / 4096, #EFF7 D5; mc8): the Timex hicolour layout (attribute at #2000 + the
 // pixel address).
 // 384x304 (Pentagon-1024SL v2.2 / Pentagon 4096, #EFF7 D6; m384): no border, 48 x 38 cells from host line 16 (64
@@ -74,7 +76,7 @@ module zx_render #(
 );
 
 localparam VIS_H1 = 224;
-localparam M_STD = 3'd0, M_SCR1 = 3'd1, M_HICOL = 3'd2, M_HIRES = 3'd3, M_16C = 3'd4, M_512 = 3'd5, M_384 = 3'd6;
+localparam M_STD = 3'd0, M_SCR1 = 3'd1, M_HICOL = 3'd2, M_HIRES = 3'd3, M_16C = 3'd4, M_512 = 3'd5, M_384 = 3'd6, M_512M = 3'd7;
 
 reg [4:0] fcnt = 5'd0;
 always @(posedge clk) if (frame_tick) fcnt <= fcnt + 5'd1;
@@ -98,7 +100,7 @@ always @(posedge clk) if (frame_tick) begin
 end
 assign nofl_on = nofl_en && nf_det;
 
-wire [2:0] mode_now = m16 ? M_16C : m512 ? M_512 : m384 ? M_384 : mc8 ? M_HICOL : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
+wire [2:0] mode_now = m16 ? M_16C : m512 ? ((mc8 && !m512_mono) ? M_512M : M_512) : m384 ? M_384 : mc8 ? M_HICOL : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
 
 // ---------------------------------------------------------------- fetch
 wire [8:0] py = line - PAPER_V;
@@ -130,7 +132,7 @@ reg [13:0] a_off = 14'd0, b_off = 14'd0;
 reg [2:0] nxt_hc = 3'd0, fhc = 3'd0;
 reg nxt_nf = 1'b0, fnf = 1'b0, fd = 1'b0;
 reg [14:0] a2_addr = 15'd0, b2_addr = 15'd0;
-wire nf_now = nofl_on && mode_now != M_16C && mode_now != M_512 && mode_now != M_384;
+wire nf_now = nofl_on && mode_now != M_16C && mode_now != M_512 && mode_now != M_512M && mode_now != M_384;
 reg nxt_sd = 1'b0;                                           // the group's bytes are C, D (384: SDRAM line)
 // BRAM read: address set in state k, data taken in state k + 3. Noflic: A, B from page 5, then A2, B2 from page 7
 always @(posedge clk) begin
@@ -141,14 +143,14 @@ always @(posedge clk) begin
 			fm <= mode_now;
 			fhc <= pff[5:3];
 			fnf <= nf_now;
-			fd <= nf_now || mode_now == M_512;                 // four bytes: noflic or 512
+			fd <= nf_now || mode_now == M_512 || mode_now == M_512M;   // four bytes: noflic or 512
 			a2_addr <= nf_now ? {1'b1, (mode_now == M_SCR1), pix_off} : {scr, 1'b1, pix_off};
 			b2_addr <= nf_now ? {1'b1, (mode_now == M_STD) ? {4'b0110, att_off} : (mode_now == M_SCR1) ?
 				{4'b1110, att_off} : {1'b1, pix_off}} : {scr, 4'b1110, att_off};
 			a_off <= {(mode_now == M_SCR1), pix_off};
 			vram_raddr <= {nf_now ? 1'b0 : scr, (mode_now == M_SCR1), pix_off};
 			case (mode_now)
-				M_STD, M_512: b_off <= {4'b0110, att_off};
+				M_STD, M_512, M_512M: b_off <= {4'b0110, att_off};
 				M_SCR1:  b_off <= {4'b1110, att_off};
 				default: b_off <= {1'b1, pix_off};             // hicolour attributes / hires right / 16c
 			endcase
@@ -188,7 +190,7 @@ always @(posedge clk) begin
 			s_addr2 <= {pg384, att384};
 			sd_rd <= 1'b1; sd_busy <= 1'b1;
 			sst <= 2'd1;
-		end else if (t_tick && in_py && in_f && mode_now == M_16C) begin
+		end else if (t_tick && in_py && in_f && (mode_now == M_16C || mode_now == M_512M)) begin
 			s384 <= 1'b0;
 			sd_addr <= {1'b1, scr, 1'b0, 1'b0, pix_off};
 			s_addr2 <= {1'b1, scr, 1'b0, 1'b1, pix_off};
@@ -263,7 +265,7 @@ wire [5:0] c16l = {2'b00, cb[6], cb[2:0]};
 wire [5:0] c16r = {2'b00, cb[7], cb[5:3]};
 // 512: byte and attribute of this T state (T 0, 1: the first pair, T 2, 3: the second), 4 points
 wire [7:0] f5b = ph[1] ? ga2 : ga;
-wire [7:0] f5a = ph[1] ? gb2 : gb;
+wire [7:0] f5a = (gm == M_512M) ? (ph[1] ? gd : gc) : (ph[1] ? gb2 : gb);   // attribute: 8x8 or 8x1 (SDRAM)
 wire [3:0] f5n = (ph[0] ? f5b[3:0] : f5b[7:4]) ^ {4{f5a[7] & fl & !m512_mono}};
 wire [5:0] f5i = m512_mono ? 6'd7 : inkc(f5a);
 wire [5:0] f5p = m512_mono ? 6'd0 : papc(f5a);
@@ -277,15 +279,16 @@ wire [9:0] x0 = {hx[7:0], 2'b00};
 
 reg [23:0] cq_n, cq2_n;          // the 4 colours of this T state (screen 5 / the screen, screen 7 / the same)
 // FlashColor: attribute and points of this T state (lo-res modes and 512 colour)
-wire [7:0] fc_at = (gm == M_512) ? f5a : lB;
-wire [3:0] fc_pt = (gm == M_512) ? f5n : {lp0, lp0, lp1, lp1};
+wire g512 = (gm == M_512 || gm == M_512M);
+wire [7:0] fc_at = g512 ? f5a : lB;
+wire [3:0] fc_pt = g512 ? f5n : {lp0, lp0, lp1, lp1};
 wire fc_cell = pa_ar && fca && fc_at[7] && gm != M_16C && gm != M_HIRES && !(gm == M_512 && m512_mono);
 wire [5:0] fc_i = inkc(fc_at), fc_p = papc(fc_at);
 wire [3:0] mq_n = fc_cell ? fc_pt : 4'd0;           // points to mix
 always @* begin
 	if (fc_cell)
 		cq2_n = {fc_pt[3] ? fc_p : 6'd0, fc_pt[2] ? fc_p : 6'd0, fc_pt[1] ? fc_p : 6'd0, fc_pt[0] ? fc_p : 6'd0};
-	else if (paper && gm == M_512)
+	else if (paper && g512)
 		cq2_n = q512;
 	else if (paper && gm == M_16C)
 		cq2_n = {c16l, c16l, c16r, c16r};
@@ -301,7 +304,7 @@ end
 always @* begin
 	if (fc_cell)
 		cq_n = {fc_pt[3] ? fc_i : 6'd0, fc_pt[2] ? fc_i : 6'd0, fc_pt[1] ? fc_i : 6'd0, fc_pt[0] ? fc_i : 6'd0};
-	else if (paper && gm == M_512)
+	else if (paper && g512)
 		cq_n = q512;
 	else if (paper && gm == M_16C)
 		cq_n = {c16l, c16l, c16r, c16r};
@@ -325,7 +328,7 @@ always @(posedge clk) begin
 		if (pa_ar && grp) begin
 			cur_a <= nxt_a; cur_b <= nxt_b; cur_c <= nxt_c; cur_d <= nxt_d; cur_m <= nxt_m; cur_hc <= nxt_hc;
 			cur_a2 <= nxt_a2; cur_b2 <= nxt_b2; cur_sd <= nxt_sd;
-			if ((nxt_m == M_16C || nxt_sd) && sd_busy) sd_late <= sd_late + 16'd1;
+			if ((nxt_m == M_16C || nxt_m == M_512M || nxt_sd) && sd_busy) sd_late <= sd_late + 16'd1;
 		end
 		idx_out <= cq_n[21:18];
 		if (vis) begin

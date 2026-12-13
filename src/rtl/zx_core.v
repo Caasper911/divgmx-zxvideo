@@ -119,8 +119,8 @@ always @(posedge clk_sys) begin
 end
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
-// the mode shown in the OSD status row (8: 16C 1024x768)
-wire [3:0] mode = full ? 4'd8 : (opt_m16 && peff7[0]) ? 4'd4 : m512 ? 4'd7 : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
+// the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour)
+wire [3:0] mode = full ? 4'd8 : (opt_m16 && peff7[0]) ? 4'd4 : m512 ? ((mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
 	pff[0] ? 4'd1 : 4'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)

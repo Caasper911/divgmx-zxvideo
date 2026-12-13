@@ -185,6 +185,7 @@ initial begin
 	io_write(16'h7FFD, 8'h00);
 	if (mode == 16) io_write(16'hEFF7, 8'h01);
 	else if (mode == 400 || mode == 401) io_write(16'hEFF7, 8'h02);
+	else if (mode == 402) io_write(16'hEFF7, 8'h22);     // 512 multicolour (attributes in page 4)
 	else if (mode == 500) io_write(16'hEFF7, 8'h20);
 
 	else if (opt_timex) io_write(16'h00FF, mode | (mode == 6 ? 8'h18 : 8'h00));
@@ -203,7 +204,7 @@ initial begin
 	end
 	for (i = 0; i < 16'h1B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
 	for (i = 16'h2000; i < 16'h3B00; i = i + 1) begin m5[i] = pat(i); mem_write(16'h4000 + i, m5[i]); end
-	if (mode == 16) begin
+	if (mode == 16 || mode == 402) begin
 		io_write(16'h7FFD, 8'h04);
 		for (i = 0; i < 16'h1800; i = i + 1) begin m4[i] = 8'h5A ^ i[7:0] ^ i[12:5]; mem_write(16'hC000 + i, m4[i]); end
 		for (i = 16'h2000; i < 16'h3800; i = i + 1) begin m4[i] = 8'h96 ^ i[7:0] ^ i[11:4]; mem_write(16'hC000 + i, m4[i]); end
@@ -291,10 +292,11 @@ function [3:0] expect_px(input integer ln, input integer ox);
 	begin
 		col = ox / 16;
 		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
-		if (mode == 400 || mode == 401) begin
+		if (mode == 400 || mode == 401 || mode == 402) begin
 			// 512: 16 points a cell, the first 8 from #0000 / attribute #1800, the next 8 from #2000 / #3800
 			pb = (ox % 16 < 8) ? m5[po] : m5[16'h2000 + po];
 			ab = (ox % 16 < 8) ? m5[16'h1800 + (ln / 8) * 32 + col] : m5[16'h3800 + (ln / 8) * 32 + col];
+			if (mode == 402) ab = (ox % 16 < 8) ? m4[po] : m4[16'h2000 + po];   // 8x1 attributes from page 4
 			if (mode == 401) expect_px = pb[7 - ox % 8] ? 4'd7 : 4'd0;
 			else expect_px = pb[7 - ox % 8] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
 		end else if (mode == 16) begin
@@ -330,7 +332,7 @@ initial if (!$test$plusargs("lock")) begin
 	if (osd || gs || ul || fcm || r384 || r1024) cap_frame = 9999;
 	wait (!osd && !gs && !ul && !fcm && !r384 && !r1024 && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
-		mode == 6 ? "out/f1_m6.ppm" : mode == 400 ? "out/f1_m400.ppm" : mode == 401 ? "out/f1_m401.ppm" : mode == 500 ? "out/f1_m500.ppm" :
+		mode == 6 ? "out/f1_m6.ppm" : mode == 400 ? "out/f1_m400.ppm" : mode == 401 ? "out/f1_m401.ppm" : mode == 402 ? "out/f1_m402.ppm" : mode == 500 ? "out/f1_m500.ppm" :
 		"out/f1_m16.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
 	for (i = 0; i < 720 * 576; i = i + 1) $fwrite(f, "%0d %0d %0d\n", img[i][23:16], img[i][15:8], img[i][7:0]);
