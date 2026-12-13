@@ -107,11 +107,11 @@ wire opt_fc = set[19];                   // FlashColor
 wire m16_on = opt_m16 && peff7[0];
 // 16C 1024x768: on / off after FULL_FR frames in a row with the other state wanted (a program switching 16C
 // back and forth must not make the monitor resync all the time); off at once without the host
-// set[21:20]: 0 off, 1 16C, 2 (3) 16C + 512x192; set[22]: 512x192 shown as 512x384 (both outputs; 720x576:
-// colour 8x8 / mono only, 1024x768 also multicolour)
+// set[21:20]: 0 off, 1 16C, 2 (3) 16C + 512x192; set[22]: 512x192 shown as 512x384 (both outputs, mono / colour
+// 8x8 / multicolour)
 wire full_want = locked && ((set[21:20] != 2'd0 && m16_on) || (set[21] && m512));
 wire full_x384 = set[22] && m512 && !m16_on;
-wire x384_720 = set[22] && m512 && !(mc8 && !set[17]) && !full;
+wire x384_720 = set[22] && m512 && !full;
 reg [3:0] full_cnt = 4'd0;
 always @(posedge clk_sys) begin
 	if (!locked) begin
@@ -126,7 +126,7 @@ wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour, 10: 512 on 1024x768, 11: 512x384)
 wire [3:0] mode = full ? (m16_on ? 4'd8 : full_x384 ? 4'd11 : 4'd10) : (opt_m16 && peff7[0]) ? 4'd4 :
-	m512 ? ((mc8 && !set[17]) ? 4'd9 : x384_720 ? 4'd11 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
+	m512 ? (x384_720 ? 4'd11 : (mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
 	pff[0] ? 4'd1 : 4'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)

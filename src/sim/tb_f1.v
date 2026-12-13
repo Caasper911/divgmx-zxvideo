@@ -128,7 +128,8 @@ reg fcm = 0;                     // +mode=501: FlashColor
 reg r384 = 0;                    // +mode=600 / 601: 384x304 (601 with multicolour)
 reg r1024 = 0;                   // +mode=700..704: 1024x768 (16C, 512 colour, 512 multicolour, 512x384 colour / mono)
 reg x384 = 0;                    // 703 / 704 / 405 / 406: 512x384 (screen 7 written too)
-reg x7 = 0;                      // +mode=405 / 406: 512x384 on 720x576 (colour / mono)
+reg x7 = 0;                      // +mode=405 / 406 / 407: 512x384 on 720x576 (colour / mono / multicolour)
+reg [7:0] m6 [0:16383];
 integer m1024 = 0;
 reg gs = 0;                      // +mode=200: gigascreen (noflic)
 reg [7:0] m7 [0:16383];
@@ -158,7 +159,7 @@ endfunction
 
 reg [7:0] m5 [0:16383];
 reg [7:0] m4 [0:16383];
-localparam CAP = 2;    // host frame shown in the captured output frame
+integer CAP = 2;       // host frame shown in the captured output frame (4 for mode 407: 4 pages to write)
 integer i;
 initial begin
 	if (!$value$plusargs("mode=%d", mode)) mode = 0;
@@ -172,13 +173,14 @@ initial begin
 		mode = (mode == 700) ? 16 : (mode == 702) ? 402 : (mode == 704) ? 401 : 400;
 		x384 = (m1024 >= 703);
 	end
-	if (mode == 405 || mode == 406) begin x7 = 1; x384 = 1; mode = (mode == 405) ? 400 : 401; end
+	if (mode == 407) begin CAP = 4; cap_frame = 4; end
+	if (mode == 405 || mode == 406 || mode == 407) begin x7 = 1; x384 = 1; mode = (mode == 405) ? 400 : (mode == 406) ? 401 : 402; end
 	opt_timex = (mode == 1 || mode == 2 || mode == 6);
 	// +mode=400: 512x192 colour (#EFF7 D1, blank flash = default Colour); 401: 512x192 mono (flash record)
 	opt_pal = !opt_timex;
 	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
 	exp_set = opt_timex ? 24'h000005 : osd ? 24'h002004 : (m1024 == 700) ? 24'h100004 : (m1024 == 701 || m1024 == 702) ? 24'h200004 : (m1024 == 703) ? 24'h600004 :
-		(m1024 == 704) ? 24'h620004 : (x7 && mode == 400) ? 24'h400004 : (x7 && mode == 401) ? 24'h420004 : (mode == 401) ? 24'h020004 : fcm ? 24'h080004 : 24'h000004;
+		(m1024 == 704) ? 24'h620004 : (x7 && (mode == 400 || mode == 402)) ? 24'h400004 : (x7 && mode == 401) ? 24'h420004 : (mode == 401) ? 24'h020004 : fcm ? 24'h080004 : 24'h000004;
 	#1;
 	if (opt_timex || osd || mode == 401 || fcm || r1024 || x7) begin
 		u_flash.mem[0] = 8'h5A; u_flash.mem[1] = 8'h56; u_flash.mem[2] = exp_set[7:0];
@@ -229,6 +231,12 @@ initial begin
 			end
 		io_write(16'h7FFD, 8'h00);
 	end
+	if (x384 && mode == 402) begin                         // 512x384 multicolour: attributes of screen 7 in page 6
+		io_write(16'h7FFD, 8'h06);
+		for (i = 0; i < 16'h1800; i = i + 1) begin m6[i] = 8'h3C ^ i[7:0] ^ i[12:6]; mem_write(16'hC000 + i, m6[i]); end
+		for (i = 16'h2000; i < 16'h3800; i = i + 1) begin m6[i] = 8'hC5 ^ i[7:0] ^ i[10:3]; mem_write(16'hC000 + i, m6[i]); end
+		io_write(16'h7FFD, 8'h00);
+	end
 	$display("host: screen written by T %0d of frame %0d", tb_t, tb_frame);
 	if (u_core.set !== exp_set) begin errors = errors + 1; $display("FAIL: settings %h, want %h (flash load)", u_core.set, exp_set); end
 	else $display("settings loaded: %h", u_core.set);
@@ -276,7 +284,7 @@ always @(posedge clk_pix) if (u_core.sync_ev)
 
 // ---------------------------------------------------------------- capture
 reg [23:0] img [0:720*576-1];
-integer cap = 0, n = 0, f, cap_frame = CAP;
+integer cap = 0, n = 0, f, cap_frame = 2;
 always @(posedge clk_pix) begin
 	if (cap == 0 && locked && tb_frame == cap_frame && vv == 0 && vh == 0) begin cap = 1; n = 0; end
 	if (cap == 1 && de) begin
@@ -351,7 +359,7 @@ initial if (!$test$plusargs("lock")) begin
 	if (osd || gs || ul || fcm || r384 || r1024) cap_frame = 9999;
 	wait (!osd && !gs && !ul && !fcm && !r384 && !r1024 && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
-		mode == 6 ? "out/f1_m6.ppm" : mode == 400 ? "out/f1_m400.ppm" : mode == 401 ? "out/f1_m401.ppm" : mode == 402 ? "out/f1_m402.ppm" : (x7 && mode == 400) ? "out/f1_m405.ppm" : (x7 && mode == 401) ? "out/f1_m406.ppm" : mode == 500 ? "out/f1_m500.ppm" :
+		mode == 6 ? "out/f1_m6.ppm" : (x7 && mode == 400) ? "out/f1_m405.ppm" : (x7 && mode == 401) ? "out/f1_m406.ppm" : (x7 && mode == 402) ? "out/f1_m407.ppm" : mode == 400 ? "out/f1_m400.ppm" : mode == 401 ? "out/f1_m401.ppm" : mode == 402 ? "out/f1_m402.ppm" : mode == 500 ? "out/f1_m500.ppm" :
 		"out/f1_m16.ppm", "w");
 	$fwrite(f, "P3\n720 576\n255\n");
 	for (i = 0; i < 720 * 576; i = i + 1) $fwrite(f, "%0d %0d %0d\n", img[i][23:16], img[i][15:8], img[i][7:0]);
@@ -796,6 +804,7 @@ function [3:0] exp7_512(input integer ln, input integer ox);
 		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
 		pb = (ox % 16 < 8) ? m7[po] : m7[16'h2000 + po];
 		ab = (ox % 16 < 8) ? m7[16'h1800 + (ln / 8) * 32 + col] : m7[16'h3800 + (ln / 8) * 32 + col];
+		if (mode == 402) ab = (ox % 16 < 8) ? m6[po] : m6[16'h2000 + po];   // multicolour: page 6
 		if (mode == 401) exp7_512 = pb[7 - ox % 8] ? 4'd7 : 4'd0;
 		else exp7_512 = pb[7 - ox % 8] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
 	end

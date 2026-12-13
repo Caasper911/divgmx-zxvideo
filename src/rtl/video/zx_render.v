@@ -10,7 +10,8 @@
 //            D = page 4 #2000 (SDRAM), all at the pixel address; T states 0..3 show C, A, D, B; a byte = two
 //            points: left D6 D2 D1 D0, right D7 D5 D4 D3 (I G R B); no FLASH. #7FFD D3: pages 7 / 6.
 // All offsets in the screen page (5, or 7 with #7FFD D3). The mode is taken at the fetch, kept with the group.
-// The SDRAM bytes are asked for at the fetch too; sd_late counts groups whose SDRAM bytes came too late.
+// The SDRAM bytes are asked for one group earlier (two banks by column parity); sd_late counts groups whose SDRAM
+// bytes came too late.
 // Window (host coordinates, T 0 = frame start): every line, T states VIS_H0..223 (188 T = 752 points: the 720 shown
 // from T 42 plus room for the OSD shift X; the output reads x = h + 24 - shift); the OSD shift Y picks lines.
 // paper from line PAPER_V, T state PAPER_H (Pentagon: T 17988 = 80 x 224 + 68, checked on the board).
@@ -22,9 +23,10 @@
 // usual), mono: white on black. 4 points a T state, like hires.
 // 512 multicolour (Pentagon 4096: #EFF7 D1 + D5, colour): points as 512x192 (#0000, #2000 of page 5 / 7), the
 // attribute of every point byte from page 4 / 6 at the same address (#0000 / #2000, the SDRAM path of 16 colours).
-// 512x384 (x384, OSD; 512x192 colour 8x8 / mono): a 512 group reads 8 bytes, the 4 of screen 5 (whatever #7FFD
-// D3) and the same 4 of screen 7: entry 1 of a point from screen 5, entry 2 from screen 7; zx_core shows entry 1 on
-// the first and entry 2 on the second output line of the host line. Not with 512 multicolour, not with FlashColor.
+// 512x384 (x384, OSD): a 512 group reads 8 bytes, the 4 of screen 5 (whatever #7FFD D3) and the same 4 of screen
+// 7: entry 1 of a point from screen 5, entry 2 from screen 7; zx_core shows entry 1 on the first and entry 2 on the
+// second output line of the host line. Multicolour: the attributes from page 4 (screen 5) and page 6 (screen 7),
+// 4 SDRAM reads. Not with FlashColor.
 // Multicolour 8x1 (Pentagon 1024SL / 4096, #EFF7 D5; mc8): the Timex hicolour layout (attribute at #2000 + the
 // pixel address).
 // 384x304 (Pentagon-1024SL v2.2 / Pentagon 4096, #EFF7 D6; m384): no border, 48 x 38 cells from host line 16 (64
@@ -126,6 +128,22 @@ wire [4:0] hc384 = c384 ? k384[4:0] : k384[7] ? {2'b11, k384[2:0]} : {2'b01, k38
 wire [12:0] pa384 = {v384[7:6], v384[2:0], v384[5:3], hc384};
 wire [12:0] aa384 = {1'b1, vp384, 1'b0, v384[7:3], hc384};
 wire mx384 = c384 && vp384 && mc8;                           // paper with multicolour
+// the SDRAM bytes of a group are asked for one group earlier (SD_LEAD = FETCH_LEAD + 4 T states) and kept in two
+// banks by the group's column parity, so 4 reads (512x384 multicolour) have ~2 groups of time
+localparam SD_LEAD = FETCH_LEAD + 4;
+wire [8:0] sfh = hpos + SD_LEAD - PAPER_H;
+wire s_in_f = (hpos + SD_LEAD >= PAPER_H) && (hpos + SD_LEAD < PAPER_H + 128) && (sfh[1:0] == 2'd0);
+wire [12:0] s_pix = {py[7:6], py[2:0], py[5:3], sfh[6:2]};
+wire [9:0] sfh10 = {1'b0, hpos} + SD_LEAD - PAPER_H;
+wire signed [7:0] sk = sfh10[9:2];
+wire sc384 = (sk >= 8'sd0) && (sk <= 8'sd31);
+wire s_in_f384 = (mode_now == M_384) && (line >= 9'd16) && (sfh10[1:0] == 2'd0) && (sk >= -8'sd8) && (sk <= 8'sd38);
+wire [4:0] shc384 = sc384 ? sk[4:0] : sk[7] ? {2'b11, sk[2:0]} : {2'b01, sk[2:0]};
+wire [12:0] spa384 = {v384[7:6], v384[2:0], v384[5:3], shc384};
+wire [12:0] saa384 = {1'b1, vp384, 1'b0, v384[7:3], shc384};
+wire smx384 = sc384 && vp384 && mc8;
+wire [13:0] spix384 = smx384 ? {1'b0, spa384} : {sc384, spa384};
+wire [13:0] satt384 = smx384 ? {1'b1, spa384} : {sc384, saa384};
 wire [13:0] pix384 = mx384 ? {1'b0, pa384} : {c384, pa384};
 wire [13:0] att384 = mx384 ? {1'b1, pa384} : {c384, aa384};
 
@@ -133,7 +151,7 @@ reg [3:0] fst = 4'd0;
 reg fx = 1'b0, nxt_x = 1'b0;
 reg [7:0] f_b2 = 8'd0, h7a = 8'd0, h7b = 8'd0, h7a2 = 8'd0;
 reg [7:0] nxt_7a = 8'd0, nxt_7b = 8'd0, nxt_7a2 = 8'd0, nxt_7b2 = 8'd0;
-wire x_now = x384 && mode_now == M_512;                      // a 512x384 group (screen 5 + screen 7)
+wire x_now = x384 && (mode_now == M_512 || mode_now == M_512M);   // a 512x384 group (screen 5 + screen 7)
 reg [7:0] nxt_a = 8'd0, nxt_b = 8'd0, nxt_a2 = 8'd0, nxt_b2 = 8'd0, f_a = 8'd0, f_b = 8'd0;
 reg [2:0] nxt_m = 3'd0, fm = 3'd0;
 reg [13:0] a_off = 14'd0, b_off = 14'd0;
@@ -199,39 +217,60 @@ always @(posedge clk) begin
 	endcase
 end
 
-// SDRAM bytes C, D: a 16-colour group (page 4 / 6, #0000 / #2000 + pixel address), or a 384x304 group (pixel,
-// attribute)
-reg [1:0] sst = 2'd0;
-reg [16:0] s_addr2 = 17'd0;
-reg [7:0] nxt_c = 8'd0, nxt_d = 8'd0, sd_c = 8'd0;
-reg sd_busy = 1'b0, s384 = 1'b0;
+// SDRAM bytes of a group, asked for one group early (above), into bank [column parity]: C, D = a 16-colour group
+// (page 4 / 6, #0000 / #2000 + pixel address), a 512 multicolour group (its attributes, same addresses), or a
+// 384x304 group (pixel, attribute); E, F = 512x384 multicolour: the attributes of screen 7 (page 6) while C, D are
+// those of screen 5 (page 4). sd_late counts groups shown before their bytes came.
+reg [2:0] sst = 3'd0;                                         // 0 idle, k: waiting for byte k - 1
+reg q_pend = 1'b0, q_par = 1'b0, q4 = 1'b0, s_par = 1'b0, s4 = 1'b0;
+reg [16:0] q_a0 = 17'd0, q_a1 = 17'd0, q_a2 = 17'd0, q_a3 = 17'd0, s_a1 = 17'd0, s_a2 = 17'd0, s_a3 = 17'd0;
+reg [7:0] bc0 = 8'd0, bc1 = 8'd0, bd0 = 8'd0, bd1 = 8'd0, be0 = 8'd0, be1 = 8'd0, bf0 = 8'd0, bf1 = 8'd0;
+reg [1:0] bval = 2'b00;
+wire s_grp = t_tick && (s_in_f384 || (in_py && s_in_f && (mode_now == M_16C || mode_now == M_512M)));
+wire sx4 = x384 && mode_now == M_512M;
+wire cons, cons_par;                                          // a group using SDRAM bytes starts (pixel side)
 always @(posedge clk) begin
 	sd_rd <= 1'b0;
-	case (sst)
-		2'd0: if (t_tick && in_f384) begin
-			s384 <= 1'b1;
-			sd_addr <= {pg384, pix384};
-			s_addr2 <= {pg384, att384};
-			sd_rd <= 1'b1; sd_busy <= 1'b1;
-			sst <= 2'd1;
-		end else if (t_tick && in_py && in_f && (mode_now == M_16C || mode_now == M_512M)) begin
-			s384 <= 1'b0;
-			sd_addr <= {1'b1, scr, 1'b0, 1'b0, pix_off};
-			s_addr2 <= {1'b1, scr, 1'b0, 1'b1, pix_off};
-			sd_rd <= 1'b1; sd_busy <= 1'b1;
-			sst <= 2'd1;
+	if (s_grp) begin
+		q_pend <= 1'b1;
+		q_par <= s_in_f384 ? sfh10[2] : sfh[2];
+		q4 <= !s_in_f384 && sx4;
+		if (s_in_f384) begin
+			q_a0 <= {1'b1, scr, vp384, spix384}; q_a1 <= {1'b1, scr, vp384, satt384};
+		end else if (sx4) begin
+			q_a0 <= {1'b1, 1'b0, 1'b0, 1'b0, s_pix}; q_a1 <= {1'b1, 1'b0, 1'b0, 1'b1, s_pix};
+			q_a2 <= {1'b1, 1'b1, 1'b0, 1'b0, s_pix}; q_a3 <= {1'b1, 1'b1, 1'b0, 1'b1, s_pix};
+		end else begin
+			q_a0 <= {1'b1, scr, 1'b0, 1'b0, s_pix}; q_a1 <= {1'b1, scr, 1'b0, 1'b1, s_pix};
 		end
-		2'd1: if (sd_done) begin
-			sd_c <= sd_data;
-			sd_addr <= s_addr2;
+	end
+	if (cons) begin
+		bval[cons_par] <= 1'b0;
+		if (!bval[cons_par]) sd_late <= sd_late + 16'd1;
+	end
+	if (sst == 3'd0) begin
+		if (q_pend && !s_grp) begin
+			q_pend <= 1'b0;
+			s_par <= q_par; s4 <= q4; s_a1 <= q_a1; s_a2 <= q_a2; s_a3 <= q_a3;
+			sd_addr <= q_a0; sd_rd <= 1'b1;
+			sst <= 3'd1;
+		end
+	end else if (sd_done) begin
+		case (sst)
+			3'd1: if (s_par) bc1 <= sd_data; else bc0 <= sd_data;
+			3'd2: if (s_par) bd1 <= sd_data; else bd0 <= sd_data;
+			3'd3: if (s_par) be1 <= sd_data; else be0 <= sd_data;
+			default: if (s_par) bf1 <= sd_data; else bf0 <= sd_data;
+		endcase
+		if (sst == (s4 ? 3'd4 : 3'd2)) begin
+			bval[s_par] <= 1'b1;
+			sst <= 3'd0;
+		end else begin
+			sd_addr <= (sst == 3'd1) ? s_a1 : (sst == 3'd2) ? s_a2 : s_a3;
 			sd_rd <= 1'b1;
-			sst <= 2'd2;
+			sst <= sst + 3'd1;
 		end
-		default: if (sd_done) begin
-			nxt_c <= sd_c; nxt_d <= sd_data; sd_busy <= 1'b0;
-			sst <= 2'd0;
-		end
-	endcase
+	end
 end
 
 // ---------------------------------------------------------------- pixels
@@ -242,6 +281,11 @@ wire area384 = (mode_now == M_384) && (line >= 9'd16) && (hpos >= VIS_H0);   // 
 wire pa_ar = paper || area384;
 wire grp = (ph[1:0] == 2'd0);
 reg [7:0] cur_a = 8'd0, cur_b = 8'd0, cur_c = 8'd0, cur_d = 8'd0, cur_a2 = 8'd0, cur_b2 = 8'd0;
+reg [7:0] cur_e = 8'd0, cur_f = 8'd0;
+wire dpar = ph[2];                                            // column parity of the group starting now
+assign cons = t_tick && pa_ar && grp && (nxt_m == M_16C || nxt_m == M_512M || nxt_sd);
+assign cons_par = dpar;
+wire [7:0] nxt_c = dpar ? bc1 : bc0, nxt_d = dpar ? bd1 : bd0, nxt_e = dpar ? be1 : be0, nxt_f = dpar ? bf1 : bf0;
 reg [2:0] cur_m = 3'd0;
 reg cur_sd = 1'b0, cur_x = 1'b0;
 reg [7:0] cur_7a = 8'd0, cur_7b = 8'd0, cur_7a2 = 8'd0, cur_7b2 = 8'd0;
@@ -255,6 +299,8 @@ wire [7:0] ga2 = grp ? nxt_a2 : cur_a2;
 wire [7:0] gb2 = grp ? nxt_b2 : cur_b2;
 wire [7:0] gc = grp ? nxt_c : cur_c;
 wire [7:0] gd = grp ? nxt_d : cur_d;
+wire [7:0] ge = grp ? nxt_e : cur_e;
+wire [7:0] gf = grp ? nxt_f : cur_f;
 wire [2:0] gm = grp ? nxt_m : cur_m;
 wire [2:0] ghc = grp ? nxt_hc : cur_hc;
 wire gsd = grp ? nxt_sd : cur_sd;
@@ -300,7 +346,7 @@ wire [5:0] f5p = m512_mono ? 6'd0 : papc(f5a);
 wire [23:0] q512 = {f5n[3] ? f5i : f5p, f5n[2] ? f5i : f5p, f5n[1] ? f5i : f5p, f5n[0] ? f5i : f5p};
 // 512x384: the same points of screen 7 (entry 2)
 wire [7:0] f7b = ph[1] ? g7a2 : g7a;
-wire [7:0] f7a = ph[1] ? g7b2 : g7b;
+wire [7:0] f7a = (gm == M_512M) ? (ph[1] ? gf : ge) : (ph[1] ? g7b2 : g7b);   // multicolour: page 6 (SDRAM)
 wire [3:0] f7n = (ph[0] ? f7b[3:0] : f7b[7:4]) ^ {4{f7a[7] & fl & !m512_mono}};
 wire [5:0] f7i = m512_mono ? 6'd7 : inkc(f7a);
 wire [5:0] f7p = m512_mono ? 6'd0 : papc(f7a);
@@ -362,9 +408,9 @@ always @(posedge clk) begin
 	if (t_tick) begin
 		if (pa_ar && grp) begin
 			cur_a <= nxt_a; cur_b <= nxt_b; cur_c <= nxt_c; cur_d <= nxt_d; cur_m <= nxt_m; cur_hc <= nxt_hc;
+			cur_e <= nxt_e; cur_f <= nxt_f;
 			cur_a2 <= nxt_a2; cur_b2 <= nxt_b2; cur_sd <= nxt_sd;
 			cur_x <= nxt_x; cur_7a <= nxt_7a; cur_7b <= nxt_7b; cur_7a2 <= nxt_7a2; cur_7b2 <= nxt_7b2;
-			if ((nxt_m == M_16C || nxt_m == M_512M || nxt_sd) && sd_busy) sd_late <= sd_late + 16'd1;
 		end
 		idx_out <= cq_n[21:18];
 		if (vis) begin
