@@ -1,6 +1,6 @@
-// OSD window over the picture (clk_pix): 32 x 15 characters of 8x8, every point 2x2, at X0, Y0 (512 x 240).
-// Text: osd_rom (fixed rows) with the value fields filled here: items (rows 1..12) from column 18, the status row
-// 13: INT state from column 8, mode from column 23. Colours: title row white on blue, the chosen item black on
+// OSD window over the picture (clk_pix): 32 x 16 characters of 8x8, every point 2x2, at X0, Y0 (512 x 256).
+// Text: osd_rom (fixed rows) with the value fields filled here: items (rows 1..13) from column 18, the status row
+// 14: INT state from column 8, mode from column 23. Colours: title row white on blue, the chosen item black on
 // grey, the rest white (status / help grey) on the picture darkened to 1/4.
 // Latency: the window is computed for h + 1 (2 clocks of ROMs), so it lines up with the line buffer output
 // (1 clock behind h).
@@ -25,7 +25,7 @@ module osd_draw #(
 wire [9:0] hh = h + 10'd1;
 wire [9:0] dx = hh - X0;
 wire [9:0] dy = v - Y0;
-wire win0 = on && hh >= X0 && hh < X0 + 512 && v >= Y0 && v < Y0 + 240;
+wire win0 = on && hh >= X0 && hh < X0 + 512 && v >= Y0 && v < Y0 + 256;
 wire [4:0] col0 = dx[8:4];
 wire [3:0] row0 = dy[7:4];
 
@@ -63,16 +63,16 @@ always @* begin
 	case (s1_row)
 		4'd1: vstr = (ffm == 2'd0) ? "Palette " : (ffm == 2'd1) ? "Timex   " : "Off     ";
 		4'd2: vstr = set[2] ? "On      " : "Off     ";
-		4'd3: vstr = (set[21:20] == 2'd0) ? "Off     " : (set[21:20] == 2'd1) ? "16C     " :
-			(set[21:20] == 2'd2) ? "16C+512 " : "+512x384";
+		4'd3: vstr = (set[21:20] == 2'd0) ? "Off     " : (set[21:20] == 2'd1) ? "16C     " : "16C+512 ";
 		4'd4: vstr = (set[18:17] == 2'd0) ? "Colour  " : (set[18:17] == 2'd1) ? "Mono    " : "Off     ";
-		4'd5: vstr = set[19] ? "On      " : "Off     ";
-		4'd6: vstr = set[15] ? "Off     " : "Auto    ";
-		4'd7: vstr = set[16] ? "Off     " : "On      ";
-		4'd8: vstr = num(hsh);
-		4'd9: vstr = num(vsh);
-		4'd10: vstr = (scl == 2'd0) ? "Off     " : (scl == 2'd1) ? "25%     " : "50%     ";
-		4'd11: vstr = (sv_st == 2'd1) ? "Busy... " : (sv_st == 2'd2) ? "Saved   " : (sv_st == 2'd3) ? "Error   " :
+		4'd5: vstr = set[22] ? "On      " : "Off     ";
+		4'd6: vstr = set[19] ? "On      " : "Off     ";
+		4'd7: vstr = set[15] ? "Off     " : "Auto    ";
+		4'd8: vstr = set[16] ? "Off     " : "On      ";
+		4'd9: vstr = num(hsh);
+		4'd10: vstr = num(vsh);
+		4'd11: vstr = (scl == 2'd0) ? "Off     " : (scl == 2'd1) ? "25%     " : "50%     ";
+		4'd12: vstr = (sv_st == 2'd1) ? "Busy... " : (sv_st == 2'd2) ? "Saved   " : (sv_st == 2'd3) ? "Error   " :
 			"        ";
 		default: vstr = "        ";
 	endcase
@@ -95,11 +95,11 @@ endcase
 
 always @* begin
 	code = tq;
-	if (s1_row >= 4'd1 && s1_row <= 4'd12 && s1_col >= 5'd18 && s1_col < 5'd26)
+	if (s1_row >= 4'd1 && s1_row <= 4'd13 && s1_col >= 5'd18 && s1_col < 5'd26)
 		code = ch8(vstr, s1_col - 5'd18);
-	else if (s1_row == 4'd13 && s1_col >= 5'd8 && s1_col < 5'd16)
+	else if (s1_row == 4'd14 && s1_col >= 5'd8 && s1_col < 5'd16)
 		code = ch8(locked ? "locked  " : "no INT  ", s1_col - 5'd8);
-	else if (s1_row == 4'd13 && s1_col >= 5'd23 && s1_col < 5'd31)
+	else if (s1_row == 4'd14 && s1_col >= 5'd23 && s1_col < 5'd31)
 		code = ch8(mstr, s1_col - 5'd23);
 	if (code < 8'h20 || code > 8'h7F) code = 8'h20;
 end
@@ -110,7 +110,7 @@ osd_rom u_rom (.clk(clk), .taddr({row0[3:0], col0}), .tq(tq), .faddr({code[6:0],
 wire pt = fq[3'd7 - s2_px];
 wire title = (s2_row == 4'd0);
 wire chosen = (s2_row == sel + 4'd1);
-wire grey = (s2_row >= 4'd13);
+wire grey = (s2_row >= 4'd14);
 wire [23:0] dim = {2'b00, pic[23:18], 2'b00, pic[15:10], 2'b00, pic[7:2]};
 always @* begin
 	if (!s2_win)

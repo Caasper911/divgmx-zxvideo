@@ -22,6 +22,9 @@
 // usual), mono: white on black. 4 points a T state, like hires.
 // 512 multicolour (Pentagon 4096: #EFF7 D1 + D5, colour): points as 512x192 (#0000, #2000 of page 5 / 7), the
 // attribute of every point byte from page 4 / 6 at the same address (#0000 / #2000, the SDRAM path of 16 colours).
+// 512x384 (x384, OSD; 512x192 colour 8x8 / mono): a 512 group reads 8 bytes, the 4 of screen 5 (whatever #7FFD
+// D3) and the same 4 of screen 7: entry 1 of a point from screen 5, entry 2 from screen 7; zx_core shows entry 1 on
+// the first and entry 2 on the second output line of the host line. Not with 512 multicolour, not with FlashColor.
 // Multicolour 8x1 (Pentagon 1024SL / 4096, #EFF7 D5; mc8): the Timex hicolour layout (attribute at #2000 + the
 // pixel address).
 // 384x304 (Pentagon-1024SL v2.2 / Pentagon 4096, #EFF7 D6; m384): no border, 48 x 38 cells from host line 16 (64
@@ -56,6 +59,7 @@ module zx_render #(
 	input  wire        m16,          // #EFF7 D0
 	input  wire        m512,         // #EFF7 D1 (and allowed in the OSD)
 	input  wire        m512_mono,    // OSD: 512 mono
+	input  wire        x384,         // OSD: 512 as 512x384 (screens 5 / 7 as the two entries)
 	input  wire        mc8,          // #EFF7 D5: multicolour 8x1
 	input  wire        m384,         // #EFF7 D6: 384x304
 	input  wire        fc_en,        // OSD: FlashColor
@@ -125,52 +129,72 @@ wire mx384 = c384 && vp384 && mc8;                           // paper with multi
 wire [13:0] pix384 = mx384 ? {1'b0, pa384} : {c384, pa384};
 wire [13:0] att384 = mx384 ? {1'b1, pa384} : {c384, aa384};
 
-reg [2:0] fst = 3'd0;
+reg [3:0] fst = 4'd0;
+reg fx = 1'b0, nxt_x = 1'b0;
+reg [7:0] f_b2 = 8'd0, h7a = 8'd0, h7b = 8'd0, h7a2 = 8'd0;
+reg [7:0] nxt_7a = 8'd0, nxt_7b = 8'd0, nxt_7a2 = 8'd0, nxt_7b2 = 8'd0;
+wire x_now = x384 && mode_now == M_512;                      // a 512x384 group (screen 5 + screen 7)
 reg [7:0] nxt_a = 8'd0, nxt_b = 8'd0, nxt_a2 = 8'd0, nxt_b2 = 8'd0, f_a = 8'd0, f_b = 8'd0;
 reg [2:0] nxt_m = 3'd0, fm = 3'd0;
 reg [13:0] a_off = 14'd0, b_off = 14'd0;
 reg [2:0] nxt_hc = 3'd0, fhc = 3'd0;
 reg nxt_nf = 1'b0, fnf = 1'b0, fd = 1'b0;
 reg [14:0] a2_addr = 15'd0, b2_addr = 15'd0;
+reg [12:0] pix_off_q = 13'd0;
+reg [9:0] att_off_q = 10'd0;
+always @(posedge clk) if (fst == 4'd0) begin pix_off_q <= pix_off; att_off_q <= att_off; end
 wire nf_now = nofl_on && mode_now != M_16C && mode_now != M_512 && mode_now != M_512M && mode_now != M_384;
 reg nxt_sd = 1'b0;                                           // the group's bytes are C, D (384: SDRAM line)
-// BRAM read: address set in state k, data taken in state k + 3. Noflic: A, B from page 5, then A2, B2 from page 7
+// BRAM read: address set in state k, data taken in state k + 3. Noflic: A, B from page 5, then A2, B2 from page 7.
+// 512x384: A, B, A2, B2 of screen 5, then the same of screen 7 (states 4..10)
 always @(posedge clk) begin
 	case (fst)
-		3'd0: if (t_tick && in_f384) begin                     // 384x304: the SDRAM path below
-			nxt_sd <= 1'b1; nxt_m <= M_384; nxt_nf <= 1'b0;    // (set at the request; the bytes come before the group)
+		4'd0: if (t_tick && in_f384) begin                     // 384x304: the SDRAM path below
+			nxt_sd <= 1'b1; nxt_m <= M_384; nxt_nf <= 1'b0; nxt_x <= 1'b0;   // (set at the request; the bytes come before the group)
 		end else if (t_tick && in_py && in_f && mode_now != M_384) begin
 			fm <= mode_now;
 			fhc <= pff[5:3];
-			fnf <= nf_now;
+			fnf <= nf_now || x_now;                            // (screen 5 first: noflic, 512x384)
+			fx <= x_now;
 			fd <= nf_now || mode_now == M_512 || mode_now == M_512M;   // four bytes: noflic or 512
-			a2_addr <= nf_now ? {1'b1, (mode_now == M_SCR1), pix_off} : {scr, 1'b1, pix_off};
+			a2_addr <= nf_now ? {1'b1, (mode_now == M_SCR1), pix_off} : {scr && !x_now, 1'b1, pix_off};
 			b2_addr <= nf_now ? {1'b1, (mode_now == M_STD) ? {4'b0110, att_off} : (mode_now == M_SCR1) ?
-				{4'b1110, att_off} : {1'b1, pix_off}} : {scr, 4'b1110, att_off};
+				{4'b1110, att_off} : {1'b1, pix_off}} : {scr && !x_now, 4'b1110, att_off};
 			a_off <= {(mode_now == M_SCR1), pix_off};
-			vram_raddr <= {nf_now ? 1'b0 : scr, (mode_now == M_SCR1), pix_off};
+			vram_raddr <= {(nf_now || x_now) ? 1'b0 : scr, (mode_now == M_SCR1), pix_off};
 			case (mode_now)
 				M_STD, M_512, M_512M: b_off <= {4'b0110, att_off};
 				M_SCR1:  b_off <= {4'b1110, att_off};
 				default: b_off <= {1'b1, pix_off};             // hicolour attributes / hires right / 16c
 			endcase
-			fst <= 3'd1;
+			fst <= 4'd1;
 		end
-		3'd1: begin vram_raddr <= {fnf ? 1'b0 : scr, b_off}; fst <= 3'd2; end
-		3'd2: begin vram_raddr <= a2_addr; fst <= 3'd3; end
-		3'd3: begin f_a <= vram_rdata; vram_raddr <= b2_addr; fst <= 3'd4; end
-		3'd4: begin
+		4'd1: begin vram_raddr <= {fnf ? 1'b0 : scr, b_off}; fst <= 4'd2; end
+		4'd2: begin vram_raddr <= a2_addr; fst <= 4'd3; end
+		4'd3: begin f_a <= vram_rdata; vram_raddr <= b2_addr; fst <= 4'd4; end
+		4'd4: begin
 			f_b <= vram_rdata;
-			if (fd) fst <= 3'd5;
+			vram_raddr <= {1'b1, 1'b0, pix_off_q};             // screen 7 points #0000 (512x384)
+			if (fd) fst <= 4'd5;
 			else begin
 				nxt_a <= f_a; nxt_b <= vram_rdata; nxt_a2 <= f_a; nxt_b2 <= vram_rdata;
-				nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= 1'b0; nxt_sd <= 1'b0; fst <= 3'd0;
+				nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= 1'b0; nxt_sd <= 1'b0; nxt_x <= 1'b0; fst <= 4'd0;
 			end
 		end
-		3'd5: begin nxt_a2 <= vram_rdata; fst <= 3'd6; end
-		default: begin
+		4'd5: begin nxt_a2 <= vram_rdata; vram_raddr <= {1'b1, 4'b0110, att_off_q}; fst <= 4'd6; end
+		4'd6: if (!fx) begin
 			nxt_a <= f_a; nxt_b <= f_b; nxt_b2 <= vram_rdata;
-			nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= fnf; nxt_sd <= 1'b0; fst <= 3'd0;
+			nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= fnf; nxt_sd <= 1'b0; nxt_x <= 1'b0; fst <= 4'd0;
+		end else begin
+			f_b2 <= vram_rdata; vram_raddr <= {1'b1, 1'b1, pix_off_q}; fst <= 4'd7;
+		end
+		4'd7: begin h7a <= vram_rdata; vram_raddr <= {1'b1, 4'b1110, att_off_q}; fst <= 4'd8; end
+		4'd8: begin h7b <= vram_rdata; fst <= 4'd9; end
+		4'd9: begin h7a2 <= vram_rdata; fst <= 4'd10; end
+		default: begin
+			nxt_a <= f_a; nxt_b <= f_b; nxt_b2 <= f_b2;
+			nxt_7a <= h7a; nxt_7b <= h7b; nxt_7a2 <= h7a2; nxt_7b2 <= vram_rdata;
+			nxt_m <= fm; nxt_hc <= fhc; nxt_nf <= 1'b0; nxt_sd <= 1'b0; nxt_x <= 1'b1; fst <= 4'd0;
 		end
 	endcase
 end
@@ -219,7 +243,11 @@ wire pa_ar = paper || area384;
 wire grp = (ph[1:0] == 2'd0);
 reg [7:0] cur_a = 8'd0, cur_b = 8'd0, cur_c = 8'd0, cur_d = 8'd0, cur_a2 = 8'd0, cur_b2 = 8'd0;
 reg [2:0] cur_m = 3'd0;
-reg cur_sd = 1'b0;
+reg cur_sd = 1'b0, cur_x = 1'b0;
+reg [7:0] cur_7a = 8'd0, cur_7b = 8'd0, cur_7a2 = 8'd0, cur_7b2 = 8'd0;
+wire gx = grp ? nxt_x : cur_x;
+wire [7:0] g7a = grp ? nxt_7a : cur_7a, g7b = grp ? nxt_7b : cur_7b;
+wire [7:0] g7a2 = grp ? nxt_7a2 : cur_7a2, g7b2 = grp ? nxt_7b2 : cur_7b2;
 reg [2:0] cur_hc = 3'd0;
 wire [7:0] ga = grp ? nxt_a : cur_a;
 wire [7:0] gb = grp ? nxt_b : cur_b;
@@ -270,6 +298,13 @@ wire [3:0] f5n = (ph[0] ? f5b[3:0] : f5b[7:4]) ^ {4{f5a[7] & fl & !m512_mono}};
 wire [5:0] f5i = m512_mono ? 6'd7 : inkc(f5a);
 wire [5:0] f5p = m512_mono ? 6'd0 : papc(f5a);
 wire [23:0] q512 = {f5n[3] ? f5i : f5p, f5n[2] ? f5i : f5p, f5n[1] ? f5i : f5p, f5n[0] ? f5i : f5p};
+// 512x384: the same points of screen 7 (entry 2)
+wire [7:0] f7b = ph[1] ? g7a2 : g7a;
+wire [7:0] f7a = ph[1] ? g7b2 : g7b;
+wire [3:0] f7n = (ph[0] ? f7b[3:0] : f7b[7:4]) ^ {4{f7a[7] & fl & !m512_mono}};
+wire [5:0] f7i = m512_mono ? 6'd7 : inkc(f7a);
+wire [5:0] f7p = m512_mono ? 6'd0 : papc(f7a);
+wire [23:0] q512s7 = {f7n[3] ? f7i : f7p, f7n[2] ? f7i : f7p, f7n[1] ? f7i : f7p, f7n[0] ? f7i : f7p};
 // border: ULA+ = paper of CLUT 0 (hires: the hires paper), else the port colour (bright with #F6)
 wire [5:0] bord = !ulap ? {2'b00, border_bri, border} : (mode_now == M_HIRES) ? {3'b011, ~pff[5:3]} :
 	{3'b001, border};
@@ -282,14 +317,14 @@ reg [23:0] cq_n, cq2_n;          // the 4 colours of this T state (screen 5 / th
 wire g512 = (gm == M_512 || gm == M_512M);
 wire [7:0] fc_at = g512 ? f5a : lB;
 wire [3:0] fc_pt = g512 ? f5n : {lp0, lp0, lp1, lp1};
-wire fc_cell = pa_ar && fca && fc_at[7] && gm != M_16C && gm != M_HIRES && !(gm == M_512 && m512_mono);
+wire fc_cell = pa_ar && fca && fc_at[7] && !(g512 && gx) && gm != M_16C && gm != M_HIRES && !(gm == M_512 && m512_mono);
 wire [5:0] fc_i = inkc(fc_at), fc_p = papc(fc_at);
 wire [3:0] mq_n = fc_cell ? fc_pt : 4'd0;           // points to mix
 always @* begin
 	if (fc_cell)
 		cq2_n = {fc_pt[3] ? fc_p : 6'd0, fc_pt[2] ? fc_p : 6'd0, fc_pt[1] ? fc_p : 6'd0, fc_pt[0] ? fc_p : 6'd0};
 	else if (paper && g512)
-		cq2_n = q512;
+		cq2_n = gx ? q512s7 : q512;
 	else if (paper && gm == M_16C)
 		cq2_n = {c16l, c16l, c16r, c16r};
 	else if (paper && gm == M_HIRES)
@@ -328,6 +363,7 @@ always @(posedge clk) begin
 		if (pa_ar && grp) begin
 			cur_a <= nxt_a; cur_b <= nxt_b; cur_c <= nxt_c; cur_d <= nxt_d; cur_m <= nxt_m; cur_hc <= nxt_hc;
 			cur_a2 <= nxt_a2; cur_b2 <= nxt_b2; cur_sd <= nxt_sd;
+			cur_x <= nxt_x; cur_7a <= nxt_7a; cur_7b <= nxt_7b; cur_7a2 <= nxt_7a2; cur_7b2 <= nxt_7b2;
 			if ((nxt_m == M_16C || nxt_m == M_512M || nxt_sd) && sd_busy) sd_late <= sd_late + 16'd1;
 		end
 		idx_out <= cq_n[21:18];

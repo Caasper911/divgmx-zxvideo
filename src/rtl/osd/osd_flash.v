@@ -91,7 +91,7 @@ wire [7:0] w5 = w2 ^ w3 ^ w4 ^ 8'hA5;
 // the record read
 wire [23:0] rset = {rx4, rx3, rx2};
 wire signed [4:0] rh = rset[7:3], rv = rset[12:8];
-wire rec_ok = rx0 == 8'h5A && rx1 == 8'h56 && rx5 == (rx2 ^ rx3 ^ rx4 ^ 8'hA5) && rx4[7:6] == 2'd0 && rx4[2:1] != 2'd3 &&
+wire rec_ok = rx0 == 8'h5A && rx1 == 8'h56 && rx5 == (rx2 ^ rx3 ^ rx4 ^ 8'hA5) && rx4[7] == 1'b0 && rx4[2:1] != 2'd3 &&
 	rset[1:0] != 2'd3 && rset[14:13] != 2'd3 && rh >= -5'sd8 && rh <= 5'sd8 && rv >= -5'sd8 && rv <= 5'sd8;
 wire same = rx0 == 8'h5A && rx1 == 8'h56 && rx2 == w2 && rx3 == w3 && rx4 == w4 && rx5 == w5;
 

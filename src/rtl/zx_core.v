@@ -107,9 +107,11 @@ wire opt_fc = set[19];                   // FlashColor
 wire m16_on = opt_m16 && peff7[0];
 // 16C 1024x768: on / off after FULL_FR frames in a row with the other state wanted (a program switching 16C
 // back and forth must not make the monitor resync all the time); off at once without the host
-// set[21:20]: 0 off, 1 16C, 2 16C + 512x192, 3 16C + 512 as 512x384
+// set[21:20]: 0 off, 1 16C, 2 (3) 16C + 512x192; set[22]: 512x192 shown as 512x384 (both outputs; 720x576:
+// colour 8x8 / mono only, 1024x768 also multicolour)
 wire full_want = locked && ((set[21:20] != 2'd0 && m16_on) || (set[21] && m512));
-wire full_x384 = (set[21:20] == 2'd3) && m512 && !m16_on;
+wire full_x384 = set[22] && m512 && !m16_on;
+wire x384_720 = set[22] && m512 && !(mc8 && !set[17]) && !full;
 reg [3:0] full_cnt = 4'd0;
 always @(posedge clk_sys) begin
 	if (!locked) begin
@@ -123,7 +125,8 @@ end
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour, 10: 512 on 1024x768, 11: 512x384)
-wire [3:0] mode = full ? (m16_on ? 4'd8 : full_x384 ? 4'd11 : 4'd10) : (opt_m16 && peff7[0]) ? 4'd4 : m512 ? ((mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
+wire [3:0] mode = full ? (m16_on ? 4'd8 : full_x384 ? 4'd11 : 4'd10) : (opt_m16 && peff7[0]) ? 4'd4 :
+	m512 ? ((mc8 && !set[17]) ? 4'd9 : x384_720 ? 4'd11 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
 	pff[0] ? 4'd1 : 4'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
@@ -150,13 +153,17 @@ wire [12:0] lb_wd;
 wire [3:0] idx_out;
 wire [11:0] pc1, pc2, uc1, uc2;
 wire [11:0] lb_c1 = ulap ? uc1 : pc1, lb_c2 = ulap ? uc2 : pc2;
-// the two colours of a point summed per channel (equal without noflic): levels 0..30; a FlashColor point
-// (lb_wd[12]): (INK + 3 PAPER) / 2, the same scale
-function [4:0] csum(input [3:0] a, input [3:0] b, input m);
+// the line buffer keeps the two colours of a point (equal without noflic / 512x384); the output sums them per
+// channel (levels 0..30) or, in 512x384, shows the first on the first output line and the second on the second.
+// A FlashColor point (lb_wd[12]): S = (INK + 3 PAPER) / 2 on the 0..30 scale, kept as floor(S / 2), ceil(S / 2)
+// so the sum is S
+function [7:0] cmix(input [3:0] a, input [3:0] b);   // {floor(S / 2), ceil(S / 2)}
 	reg [5:0] t;
+	reg [4:0] s;
 	begin
 		t = {2'b00, a} + {1'b0, b, 1'b0} + {2'b00, b} + 6'd1;
-		csum = m ? t[5:1] : {1'b0, a} + {1'b0, b};
+		s = t[5:1];
+		cmix = {s[4:1], s[4:1] + {3'd0, s[0]}};
 	end
 endfunction
 // one pipeline stage after the palette reads (108 MHz): the line buffer write follows one clock later
@@ -166,10 +173,10 @@ reg [11:0] c1q = 12'd0, c2q = 12'd0;
 always @(posedge clk_sys) begin
 	lb_we1 <= lb_we; lb_waddr1 <= lb_waddr; c1q <= lb_c1; c2q <= lb_c2; mix1 <= lb_wd[12];
 end
-wire [14:0] lb_rgb = {csum(c1q[11:8], c2q[11:8], mix1), csum(c1q[7:4], c2q[7:4], mix1),
-	csum(c1q[3:0], c2q[3:0], mix1)};
+wire [7:0] mx_r = cmix(c1q[11:8], c2q[11:8]), mx_g = cmix(c1q[7:4], c2q[7:4]), mx_b = cmix(c1q[3:0], c2q[3:0]);
+wire [23:0] lb_rgb = mix1 ? {mx_r[7:4], mx_g[7:4], mx_b[7:4], mx_r[3:0], mx_g[3:0], mx_b[3:0]} : {c1q, c2q};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(m16_on && !full), .m512(m512 && !full), .m512_mono(set[17]), .mc8(mc8), .m384(m384 && !full), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(m16_on && !full), .m512(m512 && !full), .m512_mono(set[17]), .x384(x384_720), .mc8(mc8), .m384(m384 && !full), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
 	.sd_rd(r_sd_rd), .sd_addr(r_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
@@ -211,13 +218,15 @@ always @(posedge clk_sys) if (t_tick && locked && line == ev_line && hpos == 9'd
 
 // ---------------------------------------------------------------- clk_pix: output side
 reg [2:0] sync_s = 3'd0;
-reg [1:0] lock_s = 2'd0, full_s = 2'd0, x384_s = 2'd0;
+reg [1:0] lock_s = 2'd0, full_s = 2'd0, x384_s = 2'd0, x7_s = 2'd0;
 always @(posedge clk_pix) begin
 	sync_s <= {sync_s[1:0], sync_tg};
 	lock_s <= {lock_s[0], locked};
 	full_s <= {full_s[0], full};
 	x384_s <= {x384_s[0], full_x384};
+	x7_s <= {x7_s[0], x384_720};
 end
+wire p_x7 = x7_s[1];                                  // 512x384 on 720x576
 wire p_full = full_s[1];
 wire p_x384 = x384_s[1];
 wire host = lock_s[1];
@@ -286,7 +295,7 @@ wire [1:0] p_scl = p_set[14:13];
 
 // output line v shows host line 32 + shift Y + v / 2: line buffer parity = v[1] ^ shift Y[0];
 // x = h + 24 - 2 * shift X (the buffer starts at T 36)
-wire [14:0] lb_q;
+wire [23:0] lb_q;
 wire [9:0] lb_x = h + 10'd24 - {{4{p_hsh[4]}}, p_hsh, 1'b0};
 line_buf u_lb (.wclk(clk_sys), .we(lb_we1), .waddr(lb_waddr1), .wdata(lb_rgb),
 	.rclk(clk_pix), .raddr({v[1] ^ p_vsh[0], lb_x}), .rdata(lb_q));
@@ -301,7 +310,14 @@ test_pattern u_pattern (.clk(clk_pix), .h(h), .v(v),
 function [7:0] lv8(input [4:0] x);
 	lv8 = {x, 3'b000} + {4'd0, x[4:1]};
 endfunction
-wire [7:0] lr = lv8(lb_q[14:10]), lg = lv8(lb_q[9:5]), lb = lv8(lb_q[4:0]);
+// 512x384: output line v[0] = 0 -> colour 1 (screen 5), 1 -> colour 2 (screen 7), doubled; else the sum
+wire [11:0] lq1 = lb_q[23:12], lq2 = lb_q[11:0];
+wire [11:0] lqs = v[0] ? lq2 : lq1;
+function [4:0] ch2(input [3:0] a, input [3:0] b, input one, input [3:0] c);
+	ch2 = one ? {c, 1'b0} : {1'b0, a} + {1'b0, b};
+endfunction
+wire [7:0] lr = lv8(ch2(lq1[11:8], lq2[11:8], p_x7, lqs[11:8])), lg = lv8(ch2(lq1[7:4], lq2[7:4], p_x7, lqs[7:4])),
+	lb = lv8(ch2(lq1[3:0], lq2[3:0], p_x7, lqs[3:0]));
 function [7:0] scan(input [7:0] x, input [1:0] m);
 	scan = (m == 2'd1) ? x - {2'b00, x[7:2]} : (m == 2'd2) ? {1'b0, x[7:1]} : x;
 endfunction
