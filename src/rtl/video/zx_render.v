@@ -225,7 +225,8 @@ reg [2:0] sst = 3'd0;                                         // 0 idle, k: wait
 reg q_pend = 1'b0, q_par = 1'b0, q4 = 1'b0, s_par = 1'b0, s4 = 1'b0;
 reg [16:0] q_a0 = 17'd0, q_a1 = 17'd0, q_a2 = 17'd0, q_a3 = 17'd0, s_a1 = 17'd0, s_a2 = 17'd0, s_a3 = 17'd0;
 reg [7:0] bc0 = 8'd0, bc1 = 8'd0, bd0 = 8'd0, bd1 = 8'd0, be0 = 8'd0, be1 = 8'd0, bf0 = 8'd0, bf1 = 8'd0;
-reg [1:0] bval = 2'b00;
+reg [1:0] bval = 2'b00, breq = 2'b00;                         // bank filled / asked for (a group right after a
+                                                              // mode switch has no request: not counted late)
 wire s_grp = t_tick && (s_in_f384 || (in_py && s_in_f && (mode_now == M_16C || mode_now == M_512M)));
 wire sx4 = x384 && mode_now == M_512M;
 wire cons, cons_par;                                          // a group using SDRAM bytes starts (pixel side)
@@ -234,6 +235,7 @@ always @(posedge clk) begin
 	if (s_grp) begin
 		q_pend <= 1'b1;
 		q_par <= s_in_f384 ? sfh10[2] : sfh[2];
+		breq[s_in_f384 ? sfh10[2] : sfh[2]] <= 1'b1;
 		q4 <= !s_in_f384 && sx4;
 		if (s_in_f384) begin
 			q_a0 <= {1'b1, scr, vp384, spix384}; q_a1 <= {1'b1, scr, vp384, satt384};
@@ -246,7 +248,8 @@ always @(posedge clk) begin
 	end
 	if (cons) begin
 		bval[cons_par] <= 1'b0;
-		if (!bval[cons_par]) sd_late <= sd_late + 16'd1;
+		breq[cons_par] <= 1'b0;
+		if (!bval[cons_par] && breq[cons_par]) sd_late <= sd_late + 16'd1;
 	end
 	if (sst == 3'd0) begin
 		if (q_pend && !s_grp) begin
