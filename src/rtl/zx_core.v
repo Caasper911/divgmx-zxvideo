@@ -1,9 +1,10 @@
 // The card without board specifics (PLL, TMDS pins): bus listener, host time base, video RAM, renderer,
 // line buffer, 720x576 output with genlock. Locked to a host: the ZX picture (host lines 32..319, each twice,
 // one host line behind); no host: the Ф0 test picture at 50 Hz.
-// 16C 1024x768 (OSD item, 16 colours on): the output switches to 1024x768 at 54 MHz (full = 1: the top selects
-// clk_pix 54 / TMDS 270 MHz): the 16C paper x 4 without border, lines fetched from the SDRAM by full16 (frame
-// locked to the host, the lines are read at output time).
+// 1024x768 (OSD item: Off / 16C / 16C + 512 / 16C + 512 as 512x384): with 16 colours (or 512x192) on, the output
+// switches to 1024x768 at 54 MHz (full = 1: the top selects clk_pix 54 / TMDS 270 MHz): the paper without border,
+// 16C x 4, 512x192 x 2 / x 4, 512x384 x 2 (even lines screen 5, odd lines screen 7); lines of 512 points fetched
+// from the SDRAM by full1024 (frame locked to the host, the lines are read at output time).
 module zx_core #(
 	parameter FETCH_LEAD = 3,
 	parameter SDRAM_INIT = 8192,   // power-up wait of the SDRAM in 54 MHz clocks (shorter in simulation)
@@ -37,7 +38,7 @@ module zx_core #(
 	output reg         hs = 1'b1,
 	output reg         vs = 1'b1,
 	output reg         de = 1'b0,
-	output reg         full = 1'b0,  // 16C 1024x768 output: clk_pix 54 MHz
+	output reg         full = 1'b0,  // 1024x768 output: clk_pix 54 MHz
 	// SDRAM
 	inout  wire [7:0]  dram_dq,
 	output wire [12:0] dram_a,
@@ -106,7 +107,9 @@ wire opt_fc = set[19];                   // FlashColor
 wire m16_on = opt_m16 && peff7[0];
 // 16C 1024x768: on / off after FULL_FR frames in a row with the other state wanted (a program switching 16C
 // back and forth must not make the monitor resync all the time); off at once without the host
-wire full_want = set[20] && m16_on && locked;
+// set[21:20]: 0 off, 1 16C, 2 16C + 512x192, 3 16C + 512 as 512x384
+wire full_want = locked && ((set[21:20] != 2'd0 && m16_on) || (set[21] && m512));
+wire full_x384 = (set[21:20] == 2'd3) && m512 && !m16_on;
 reg [3:0] full_cnt = 4'd0;
 always @(posedge clk_sys) begin
 	if (!locked) begin
@@ -119,14 +122,14 @@ always @(posedge clk_sys) begin
 end
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
-// the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour)
-wire [3:0] mode = full ? 4'd8 : (opt_m16 && peff7[0]) ? 4'd4 : m512 ? ((mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
+// the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour, 10: 512 on 1024x768, 11: 512x384)
+wire [3:0] mode = full ? (m16_on ? 4'd8 : full_x384 ? 4'd11 : 4'd10) : (opt_m16 && peff7[0]) ? 4'd4 : m512 ? ((mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
 	pff[0] ? 4'd1 : 4'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
 wire sd_rd, sd_done, sd_ready, sd_req, sd_we, sd_ack, r_sd_rd, f_sd_rd, f_busy;
 wire [16:0] sd_raddr, sd_addr, r_sd_addr, f_sd_addr;
-// reads: the renderer, or full16 (16C 1024x768: the renderer then has no SDRAM mode)
+// reads: the renderer, or full1024 (1024x768: the renderer then has no SDRAM mode)
 assign sd_rd = r_sd_rd | f_sd_rd;
 assign sd_raddr = f_busy ? f_sd_addr : r_sd_addr;
 wire [7:0] sd_rdata, sd_wdata, sd_q;
@@ -166,7 +169,7 @@ end
 wire [14:0] lb_rgb = {csum(c1q[11:8], c2q[11:8], mix1), csum(c1q[7:4], c2q[7:4], mix1),
 	csum(c1q[3:0], c2q[3:0], mix1)};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(m16_on && !full), .m512(m512), .m512_mono(set[17]), .mc8(mc8), .m384(m384 && !full), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(m16_on && !full), .m512(m512 && !full), .m512_mono(set[17]), .mc8(mc8), .m384(m384 && !full), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
 	.sd_rd(r_sd_rd), .sd_addr(r_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
 
@@ -174,17 +177,21 @@ zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .
 zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
 	.ridx(lb_wd[9:6]), .rgb(pc1), .ridx2(lb_wd[3:0]), .rgb2(pc2), .ridx3(f_pidx), .rgb3(f_prgb));
 
-// 16C 1024x768: line fetch from the SDRAM into the 1024x768 line buffer
-wire fr_tg;
+// 1024x768: line fetch from the SDRAM into the 1024x768 line buffer; FLASH phase as the renderer (not with FlashColor)
+wire fr_tg, fr_half, fr_s;
 wire [7:0] fr_y;
+reg [4:0] ffc = 5'd0;
+always @(posedge clk_sys) if (frame_tick) ffc <= ffc + 5'd1;
 wire [3:0] f_pidx;
 wire [11:0] f_prgb;
 wire fb_we;
-wire [8:0] fb_waddr;
+wire [9:0] fb_waddr;
+wire [15:0] f_late;
 wire [11:0] fb_wd;
-full16 u_full (.clk(clk_sys), .req_tg(fr_tg), .req_y(fr_y), .scr(p7ffd[3]), .sd_rd(f_sd_rd), .sd_addr(f_sd_addr),
-	.sd_done(sd_done), .sd_data(sd_rdata), .busy(f_busy), .pidx(f_pidx), .prgb(f_prgb), .fb_we(fb_we),
-	.fb_addr(fb_waddr), .fb_data(fb_wd));
+full1024 u_full (.clk(clk_sys), .req_tg(fr_tg), .req_y(fr_y), .req_half(fr_half), .req_x384(full_x384),
+	.req_s(fr_s), .scr(p7ffd[3]), .m16(m16_on), .mono(set[17]), .mc(mc8), .fl(ffc[4] && !opt_fc),
+	.sd_rd(f_sd_rd), .sd_addr(f_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .busy(f_busy), .late(f_late),
+	.pidx(f_pidx), .prgb(f_prgb), .fb_we(fb_we), .fb_addr(fb_waddr), .fb_data(fb_wd));
 zx_ulapal u_ulapal (.clk(clk_sys), .we(up_we), .widx(up_idx), .wd(up_d),
 	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2), .ridx3(up_reg[5:0]), .q3(up_q3));
 
@@ -204,13 +211,15 @@ always @(posedge clk_sys) if (t_tick && locked && line == ev_line && hpos == 9'd
 
 // ---------------------------------------------------------------- clk_pix: output side
 reg [2:0] sync_s = 3'd0;
-reg [1:0] lock_s = 2'd0, full_s = 2'd0;
+reg [1:0] lock_s = 2'd0, full_s = 2'd0, x384_s = 2'd0;
 always @(posedge clk_pix) begin
 	sync_s <= {sync_s[1:0], sync_tg};
 	lock_s <= {lock_s[0], locked};
 	full_s <= {full_s[0], full};
+	x384_s <= {x384_s[0], full_x384};
 end
 wire p_full = full_s[1];
+wire p_x384 = x384_s[1];
 wire host = lock_s[1];
 wire sync_ev = host && (sync_s[2] != sync_s[1]);
 
@@ -221,25 +230,38 @@ wire hs7, vs7, de7;
 video_timing #(.TARGET_H(3), .TARGET_V(0)) u_timing (.clk(clk_pix), .long_frame(host), .sync_ev(sync_ev && !p_full),
 	.h(h), .v(v), .hs(hs7), .vs(vs7), .de(de7), .frame_start(frame_start));
 
-// 16C 1024x768: output line xv shows 16C line xv / 4, point xh / 4; line y + 1 (line 0: at line 768) is asked
-// for at the start of line 4 y into the other buffer half (full16 takes ~30 us of the 95 us)
+// 1024x768: buffer point xh / 2 (512 a line; 16C points written twice). 16C / 512x192: output line xv shows line
+// xv / 4 (half y[0]); line y + 1 is asked for at the start of line 4 y into the other half. 512x384: output lines
+// 2 q, 2 q + 1 show line q / 2 of screen q[0] (half q[0]); pair q + 1 is asked for at the start of pair q. Line 0
+// / pair 0 at output line 768. A 512 line takes ~35 us (pair: 47 us).
 wire [10:0] xh;
 wire [9:0] xv;
 wire hsx, vsx, dex;
 video_timing_xga #(.TARGET_H(3), .TARGET_V(0)) u_timing_x (.clk(clk_pix), .sync_ev(sync_ev && p_full),
 	.h(xh), .v(xv), .hs(hsx), .vs(vsx), .de(dex));
-reg fr_tg_r = 1'b0;
+reg fr_tg_r = 1'b0, fr_half_r = 1'b0, fr_s_r = 1'b0;
 reg [7:0] fr_y_r = 8'd0;
+wire [8:0] q1 = xv[9:1] + 9'd1;                       // next pair (512x384)
+wire [7:0] y1 = xv[9:2] + 8'd1;                       // next line
 always @(posedge clk_pix) if (p_full && xh == 11'd0) begin
-	if (xv == 10'd768) begin fr_y_r <= 8'd0; fr_tg_r <= ~fr_tg_r; end
-	else if (xv < 10'd764 && xv[1:0] == 2'd0) begin fr_y_r <= xv[9:2] + 8'd1; fr_tg_r <= ~fr_tg_r; end
+	if (xv == 10'd768) begin
+		fr_y_r <= 8'd0; fr_half_r <= 1'b0; fr_s_r <= 1'b0; fr_tg_r <= ~fr_tg_r;
+	end else if (p_x384) begin
+		if (xv < 10'd766 && xv[0] == 1'b0) begin
+			fr_y_r <= q1[8:1]; fr_half_r <= q1[0]; fr_s_r <= q1[0]; fr_tg_r <= ~fr_tg_r;
+		end
+	end else if (xv < 10'd764 && xv[1:0] == 2'd0) begin
+		fr_y_r <= y1; fr_half_r <= y1[0]; fr_s_r <= 1'b0; fr_tg_r <= ~fr_tg_r;
+	end
 end
 assign fr_tg = fr_tg_r;
 assign fr_y = fr_y_r;
-reg [11:0] fbuf [0:511];
+assign fr_half = fr_half_r;
+assign fr_s = fr_s_r;
+reg [11:0] fbuf [0:1023];
 reg [11:0] fb_q = 12'd0;
 always @(posedge clk_sys) if (fb_we) fbuf[fb_waddr] <= fb_wd;
-always @(posedge clk_pix) fb_q <= fbuf[{xv[2], xh[9:2]}];
+always @(posedge clk_pix) fb_q <= fbuf[{p_x384 ? xv[1] : xv[2], xh[9:1]}];
 
 wire hs_n = p_full ? hsx : hs7;
 wire vs_n = p_full ? vsx : vs7;

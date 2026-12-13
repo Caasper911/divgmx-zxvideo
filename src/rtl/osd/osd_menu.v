@@ -6,8 +6,8 @@
 // them; no reads for STALE_MS: all released (a program that stopped polling must not leave keys held).
 // Settings set[15:0]: [1:0] port #FF (0 palette, 1 Timex, 2 off), [2] 16 colours on, [7:3] shift X, [12:8] shift Y
 // (signed -8..+8), [14:13] scanlines (0 off, 1 25 %, 2 50 %), [15] noflic off (0 = Auto), [16] ULA+ off (0 = on),
-// [18:17] 512x192 (0 colour, 1 mono, 2 off), [19] FlashColor on, [20] 16C 1024x768 on, [23:21] 0. Items: 0 port #FF,
-// 1 16 colours, 2 16C 1024x768, 3 512x192, 4 FlashColor, 5 noflic, 6 ULA+, 7 shift X, 8 shift Y, 9 scanlines,
+// [18:17] 512x192 (0 colour, 1 mono, 2 off), [19] FlashColor on, [21:20] 1024x768 (0 off, 1 16C, 2 16C + 512, 3 16C + 512 as 512x384), [23:22] 0. Items: 0 port #FF,
+// 1 16 colours, 2 1024x768, 3 512x192, 4 FlashColor, 5 noflic, 6 ULA+, 7 shift X, 8 shift Y, 9 scanlines,
 // 10 save, 11 defaults. Loaded from the flash at start (ld_ok), saved by
 // the Save item (osd_flash).
 module osd_menu #(
@@ -140,7 +140,7 @@ always @(posedge clk) begin
 			case (sel)
 				4'd0: set[1:0] <= inc ? ((ffm == 2'd2) ? 2'd0 : ffm + 2'd1) : ((ffm == 2'd0) ? 2'd2 : ffm - 2'd1);
 				4'd1: set[2] <= !set[2];
-				4'd2: set[20] <= !set[20];
+				4'd2: set[21:20] <= inc ? set[21:20] + 2'd1 : set[21:20] - 2'd1;
 				4'd3: set[18:17] <= inc ? ((set[18:17] == 2'd2) ? 2'd0 : set[18:17] + 2'd1) :
 				                          ((set[18:17] == 2'd0) ? 2'd2 : set[18:17] - 2'd1);
 				4'd4: set[19] <= !set[19];

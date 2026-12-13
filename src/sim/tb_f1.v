@@ -126,7 +126,9 @@ reg [23:0] exp_set;
 reg ul = 0;                      // +mode=300: ULA+
 reg fcm = 0;                     // +mode=501: FlashColor
 reg r384 = 0;                    // +mode=600 / 601: 384x304 (601 with multicolour)
-reg r1024 = 0;                   // +mode=700: 16C 1024x768
+reg r1024 = 0;                   // +mode=700..704: 1024x768 (16C, 512 colour, 512 multicolour, 512x384 colour / mono)
+reg x384 = 0;                    // 703 / 704: 512x384 (screen 7 written too)
+integer m1024 = 0;
 reg gs = 0;                      // +mode=200: gigascreen (noflic)
 reg [7:0] m7 [0:16383];
 reg [11:0] tpal [0:15];         // palette model {R, G, B}
@@ -164,12 +166,17 @@ initial begin
 	if (mode == 300) begin ul = 1; mode = 0; end
 	if (mode == 501) begin fcm = 1; mode = 0; end
 	if (mode == 600 || mode == 601) r384 = 1;
-	if (mode == 700) begin r1024 = 1; mode = 16; end
+	if (mode >= 700 && mode <= 704) begin
+		r1024 = 1; m1024 = mode;
+		mode = (mode == 700) ? 16 : (mode == 702) ? 402 : (mode == 704) ? 401 : 400;
+		x384 = (m1024 >= 703);
+	end
 	opt_timex = (mode == 1 || mode == 2 || mode == 6);
 	// +mode=400: 512x192 colour (#EFF7 D1, blank flash = default Colour); 401: 512x192 mono (flash record)
 	opt_pal = !opt_timex;
 	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
-	exp_set = opt_timex ? 24'h000005 : osd ? 24'h002004 : r1024 ? 24'h100004 : (mode == 401) ? 24'h020004 : fcm ? 24'h080004 : 24'h000004;
+	exp_set = opt_timex ? 24'h000005 : osd ? 24'h002004 : (m1024 == 700) ? 24'h100004 : (m1024 == 701 || m1024 == 702) ? 24'h200004 : (m1024 == 703) ? 24'h300004 :
+		(m1024 == 704) ? 24'h320004 : (mode == 401) ? 24'h020004 : fcm ? 24'h080004 : 24'h000004;
 	#1;
 	if (opt_timex || osd || mode == 401 || fcm || r1024) begin
 		u_flash.mem[0] = 8'h5A; u_flash.mem[1] = 8'h56; u_flash.mem[2] = exp_set[7:0];
@@ -208,6 +215,16 @@ initial begin
 		io_write(16'h7FFD, 8'h04);
 		for (i = 0; i < 16'h1800; i = i + 1) begin m4[i] = 8'h5A ^ i[7:0] ^ i[12:5]; mem_write(16'hC000 + i, m4[i]); end
 		for (i = 16'h2000; i < 16'h3800; i = i + 1) begin m4[i] = 8'h96 ^ i[7:0] ^ i[11:4]; mem_write(16'hC000 + i, m4[i]); end
+		io_write(16'h7FFD, 8'h00);
+	end
+	if (x384) begin                                        // screen 7: points xor F0, ink / paper swapped
+		io_write(16'h7FFD, 8'h07);
+		for (i = 0; i < 16384; i = i + 1)
+			if ((i < 16'h1B00) || (i >= 16'h2000 && i < 16'h3B00)) begin
+				t8 = m5[i];
+				m7[i] = ((i % 16'h2000) < 16'h1800) ? t8 ^ 8'hF0 : {t8[7:6], t8[2:0], t8[5:3]};
+				mem_write(16'hC000 + i, m7[i]);
+			end
 		io_write(16'h7FFD, 8'h00);
 	end
 	$display("host: screen written by T %0d of frame %0d", tb_t, tb_frame);
@@ -767,28 +784,49 @@ end
 always @(posedge clk_pix) if (u_core.sync_ev && u_core.p_full)
 	$display("genlock 1024: host frame %0d, error %0d px", tb_frame, u_core.u_timing_x.e);
 integer xx4, yy4, nde;
+// 512x192 point of screen 7 (512x384 odd lines), colour / mono as mode
+function [3:0] exp7_512(input integer ln, input integer ox);
+	integer col, po;
+	reg [7:0] pb, ab;
+	begin
+		col = ox / 16;
+		po = (ln / 64) * 2048 + (ln % 8) * 256 + ((ln / 8) % 8) * 32 + col;
+		pb = (ox % 16 < 8) ? m7[po] : m7[16'h2000 + po];
+		ab = (ox % 16 < 8) ? m7[16'h1800 + (ln / 8) * 32 + col] : m7[16'h3800 + (ln / 8) * 32 + col];
+		if (mode == 401) exp7_512 = pb[7 - ox % 8] ? 4'd7 : 4'd0;
+		else exp7_512 = pb[7 - ox % 8] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
+	end
+endfunction
+function [3:0] exp1024(input integer x, input integer yy);
+	begin
+		if (m1024 == 700) exp1024 = expect_px(yy / 4, (x / 4) * 2);
+		else if (x384 && (yy / 2) % 2) exp1024 = exp7_512(yy / 4, x / 2);
+		else exp1024 = expect_px(yy / 4, x / 2);
+	end
+endfunction
 task r1024_run;
 	begin
 		wait (u_core.full);
 		$display("1024: full on in frame %0d", tb_frame);
 		xcap_frame = tb_frame + 2;
 		wait (xcap == 2);
-		f = $fopen("out/f1_m700.ppm", "w");
+		f = $fopen(m1024 == 700 ? "out/f1_m700.ppm" : m1024 == 701 ? "out/f1_m701.ppm" : m1024 == 702 ? "out/f1_m702.ppm" :
+			m1024 == 703 ? "out/f1_m703.ppm" : "out/f1_m704.ppm", "w");
 		$fwrite(f, "P3\n1024 768\n255\n");
 		for (i = 0; i < 1024 * 768; i = i + 1) $fwrite(f, "%0d %0d %0d\n", ximg[i][23:16], ximg[i][15:8], ximg[i][7:0]);
 		$fclose(f);
 		bad = 0;
 		for (yy4 = 0; yy4 < 768; yy4 = yy4 + 1)
 			for (xx4 = 0; xx4 < 1024; xx4 = xx4 + 1) begin
-				want = zx_rgb(expect_px(yy4 / 4, (xx4 / 4) * 2));
+				want = zx_rgb(exp1024(xx4, yy4));
 				got = ximg[yy4 * 1024 + xx4];
 				if (got !== want) begin
 					if (bad < 5) $display("1024 mismatch: x %0d y %0d got %h want %h", xx4, yy4, got, want);
 					bad = bad + 1;
 				end
 			end
-		$display("sdram: %0d reads, lost writes %0d", u_sdram.reads, u_core.sd_overflow);
-		if (u_sdram.errors || u_core.sd_overflow) osd_fail("SDRAM protocol / lost");
+		$display("sdram: %0d reads, lost writes %0d, late line fetches %0d", u_sdram.reads, u_core.sd_overflow, u_core.f_late);
+		if (u_sdram.errors || u_core.sd_overflow || u_core.f_late != 0) osd_fail("SDRAM protocol / lost / late");
 		if (bad) osd_fail("1024x768 picture"); else $display("1024: all 1024x768 points right");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
