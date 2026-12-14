@@ -118,11 +118,19 @@ wire m16_on = opt_m16 && peff7[0];
 // back and forth must not make the monitor resync all the time); off at once without the host
 // set[21:20]: 0 off, 1 16C, 2 (3) 16C + 512x192; set[22]: 512x192 shown as 512x384 (both outputs, mono / colour
 // 8x8 / multicolour)
-// Layer 2 shown by the program goes to 1024x768 too (item 16C / 16C+512) over the standard screen or 16C, not over
-// 512x192 (512 points + the layer do not fit a buffer half)
+// set[21:20]: 1 16C: 1024x768 with 16 colours on; 2 ZX: with every mode 1024x768 shows as on 720x576 (standard
+// screen, 16C, Layer 2, 512x192 / 512x384): not with Timex, multicolour 8x1, 384x304, ULA+, noflic (those on
+// 720x576); 3 all: always (Timex / multicolour / the paper of 384x304 drawn too; no border, ULA+, noflic,
+// FlashColor). Layer 2 is not shown over 512x192 on 1024x768 (512 points + the layer do not fit a buffer half).
 wire l2_vis_r;
-wire l2_vis = l2_vis_r && !set[23];
-wire full_want = locked && ((set[21:20] != 2'd0 && (m16_on || (l2_vis && !m512))) || (set[21] && m512));
+wire nofl_on;
+wire [7:0] tx = opt_timex ? pff : 8'd0;
+wire g256 = !m16_on && !m512;                            // a 256-point ULA mode (not 16C, not 512)
+wire f_scr1 = m384 ? !mc8 : (!mc8 && !tx[2] && !tx[1] && tx[0]);
+wire f_hic = m384 ? mc8 : (mc8 || (!tx[2] && tx[1]));
+wire f_hires = g256 && !m384 && !mc8 && tx[2];
+wire zx_ok = !g256 || !(m384 || mc8 || tx[2:0] != 3'd0 || ulap || nofl_on);
+wire full_want = locked && (set[21:20] == 2'd3 || (set[21:20] == 2'd1 && m16_on) || (set[21:20] == 2'd2 && zx_ok));
 wire full_x384 = set[22] && m512 && !m16_on;
 wire x384_720 = set[22] && m512 && !full;
 reg [3:0] full_cnt = 4'd0;
@@ -135,12 +143,11 @@ always @(posedge clk_sys) begin
 		else full_cnt <= full_cnt + 4'd1;
 	end
 end
-wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour, 10: 512 on 1024x768, 11: 512x384,
-// 12: Layer 2 shown, 13: Layer 2 on 1024x768 / its standard screen)
+// 12: Layer 2 shown, 13: Layer 2 on 1024x768, 14: the standard / Timex screen on 1024x768)
 wire l2_shown;
-wire [3:0] mode = full ? ((m16_on && !l2_shown) ? 4'd8 : !m512 || m16_on ? 4'd13 : full_x384 ? 4'd11 : 4'd10) :
+wire [3:0] mode = full ? (l2_shown ? 4'd13 : m16_on ? 4'd8 : m512 ? (full_x384 ? 4'd11 : 4'd10) : 4'd14) :
 	l2_shown ? 4'd12 : (opt_m16 && peff7[0]) ? 4'd4 :
 	m512 ? (x384_720 ? 4'd11 : (mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
 	pff[0] ? 4'd1 : 4'd0;
@@ -220,7 +227,8 @@ wire [15:0] f_late;
 wire [11:0] fb_wd;
 wire f_go;
 full1024 u_full (.clk(clk_sys), .req_tg(fr_tg), .req_y(fr_y), .req_half(fr_half), .req_x384(full_x384),
-	.req_s(fr_s), .scr(p7ffd[3]), .m16(m16_on), .std(!m16_on && !m512), .go(f_go), .mono(set[17]), .mc(mc8), .fl(ffc[4] && !opt_fc),
+	.req_s(fr_s), .scr(p7ffd[3]), .m16(m16_on), .std(g256 && !f_hires), .scr1(f_scr1), .hic(f_hic), .hires(f_hires),
+	.hcol(tx[5:3]), .go(f_go), .mono(set[17]), .mc(mc8), .fl(ffc[4] && !opt_fc),
 	.sd_rd(f_sd_rd), .sd_addr(f_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .busy(f_busy), .late(f_late),
 	.pidx(f_pidx), .prgb(f_prgb), .fb_we(fb_we), .fb_addr(fb_waddr), .fb_data(fb_wd));
 // Next Layer 2 (set[23] = off)
@@ -230,7 +238,7 @@ wire [12:0] l2_fb_data;
 wire [15:0] l2_late;
 wire l2_wmap;
 wire l2_rdy;
-layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !set[23] && !(full && m512)), .io_we(io_we), .mw_end(mw_end),
+layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !set[23] && !(full && (m512 || f_hires))), .io_we(io_we), .mw_end(mw_end),
 	.full(full), .f_go(f_go), .f_y(fr_y), .f_half(fr_half), .fb_rdy(l2_rdy), .vis_o(l2_vis_r),
 	.ea(we_a), .ed(we_d), .wa(w_a), .wd(w_d), .wmap_on(l2_wmap), .t_tick(t_tick), .hpos(hpos), .line(line),
 	.sw(l2_sw), .sw_addr(l2_sw_addr), .sw_data(l2_sw_data),
@@ -267,7 +275,7 @@ always @(posedge clk_pix) begin
 	x384_s <= {x384_s[0], full_x384};
 	x7_s <= {x7_s[0], x384_720};
 	l2_s <= {l2_s[0], l2_shown};
-	w256_s <= {w256_s[0], m16_on || !m512};
+	w256_s <= {w256_s[0], m16_on || (g256 && !f_hires)};
 end
 wire p_w256 = w256_s[1];                              // 1024x768: 256 points a line (16C / standard + Layer 2)
 wire p_l2 = l2_s[1];                                  // Layer 2 shown

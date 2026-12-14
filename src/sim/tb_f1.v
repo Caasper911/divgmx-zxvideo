@@ -182,10 +182,11 @@ initial begin
 	if (mode == 800) begin l2 = 1; mode = 0; end
 	if (mode == 705 || mode == 706) begin l2 = 1; l2x = mode; mode = (mode == 706) ? 16 : 0; end
 	if (mode == 600 || mode == 601) r384 = 1;
-	if (mode >= 700 && mode <= 704) begin
+	if (mode >= 700 && mode <= 709 && mode != 705 && mode != 706) begin
 		r1024 = 1; m1024 = mode;
-		mode = (mode == 700) ? 16 : (mode == 702) ? 402 : (mode == 704) ? 401 : 400;
-		x384 = (m1024 >= 703);
+		mode = (mode == 700) ? 16 : (mode == 702) ? 402 : (mode == 704) ? 401 : (mode == 707) ? 0 : (mode == 708) ? 2 :
+			(mode == 709) ? 6 : 400;
+		x384 = (m1024 == 703 || m1024 == 704);
 	end
 	if (mode == 407) begin CAP = 4; cap_frame = 4; end
 	if (mode == 405 || mode == 406 || mode == 407) begin x7 = 1; x384 = 1; mode = (mode == 405) ? 400 : (mode == 406) ? 401 : 402; end
@@ -193,7 +194,8 @@ initial begin
 	// +mode=400: 512x192 colour (#EFF7 D1, blank flash = default Colour); 401: 512x192 mono (flash record)
 	opt_pal = !opt_timex;
 	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
-	exp_set = l2x ? 24'h100004 : opt_timex ? 24'h000005 : osd ? 24'h002004 : (m1024 == 700) ? 24'h100004 : (m1024 == 701 || m1024 == 702) ? 24'h200004 : (m1024 == 703) ? 24'h600004 :
+	exp_set = (l2x == 705 || m1024 == 707) ? 24'h200004 : l2x ? 24'h100004 : (m1024 == 708 || m1024 == 709) ? 24'h300005 :
+		opt_timex ? 24'h000005 : osd ? 24'h002004 : (m1024 == 700) ? 24'h100004 : (m1024 == 701 || m1024 == 702) ? 24'h200004 : (m1024 == 703) ? 24'h600004 :
 		(m1024 == 704) ? 24'h620004 : (x7 && (mode == 400 || mode == 402)) ? 24'h400004 : (x7 && mode == 401) ? 24'h420004 : (mode == 401) ? 24'h020004 : fcm ? 24'h080004 : 24'h000004;
 	#1;
 	if (opt_timex || osd || mode == 401 || fcm || r1024 || x7 || l2x) begin
@@ -384,8 +386,8 @@ always @(posedge clk_sys) if (u_core.dos) dos_seen = 1;
 reg [3:0] ce;
 initial if (!$test$plusargs("lock")) begin
 	#1;
-	if (osd || gs || ul || fcm || r384 || r1024) cap_frame = 9999;
-	wait (!osd && !gs && !ul && !fcm && !r384 && !r1024 && cap == 2);
+	if (osd || gs || ul || fcm || r384 || r1024 || l2) cap_frame = 9999;
+	wait (!osd && !gs && !ul && !fcm && !r384 && !r1024 && !l2 && cap == 2);
 	f = $fopen(mode == 0 ? "out/f1_m0.ppm" : mode == 1 ? "out/f1_m1.ppm" : mode == 2 ? "out/f1_m2.ppm" :
 		mode == 6 ? "out/f1_m6.ppm" : (x7 && mode == 400) ? "out/f1_m405.ppm" : (x7 && mode == 401) ? "out/f1_m406.ppm" : (x7 && mode == 402) ? "out/f1_m407.ppm" : mode == 400 ? "out/f1_m400.ppm" : mode == 401 ? "out/f1_m401.ppm" : mode == 402 ? "out/f1_m402.ppm" : mode == 500 ? "out/f1_m500.ppm" :
 		"out/f1_m16.ppm", "w");
@@ -839,7 +841,7 @@ function [3:0] exp7_512(input integer ln, input integer ox);
 endfunction
 function [3:0] exp1024(input integer x, input integer yy);
 	begin
-		if (m1024 == 700) exp1024 = expect_px(yy / 4, (x / 4) * 2);
+		if (m1024 == 700 || m1024 == 707 || m1024 == 708) exp1024 = expect_px(yy / 4, (x / 4) * 2);
 		else if (x384 && (yy / 2) % 2) exp1024 = exp7_512(yy / 4, x / 2);
 		else exp1024 = expect_px(yy / 4, x / 2);
 	end
@@ -851,7 +853,8 @@ task r1024_run;
 		xcap_frame = tb_frame + 2;
 		wait (xcap == 2);
 		f = $fopen(m1024 == 700 ? "out/f1_m700.ppm" : m1024 == 701 ? "out/f1_m701.ppm" : m1024 == 702 ? "out/f1_m702.ppm" :
-			m1024 == 703 ? "out/f1_m703.ppm" : "out/f1_m704.ppm", "w");
+			m1024 == 703 ? "out/f1_m703.ppm" : m1024 == 704 ? "out/f1_m704.ppm" : m1024 == 707 ? "out/f1_m707.ppm" :
+			m1024 == 708 ? "out/f1_m708.ppm" : "out/f1_m709.ppm", "w");
 		$fwrite(f, "P3\n1024 768\n255\n");
 		for (i = 0; i < 1024 * 768; i = i + 1) $fwrite(f, "%0d %0d %0d\n", ximg[i][23:16], ximg[i][15:8], ximg[i][7:0]);
 		$fclose(f);

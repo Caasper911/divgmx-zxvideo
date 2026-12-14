@@ -16,7 +16,7 @@ module osd_draw #(
 	input  wire [23:0] set,
 	input  wire [1:0]  sv_st,
 	input  wire        locked,
-	input  wire [3:0]  mode,         // 0 standard, 1 screen 1, 2 hicolour, 3 hires, 4 16 colours, 5 noflic, 6 ULA+, 7 512x192, 8 16C 1024x768, 9 512 multicolour, 10 512 on 1024x768, 11 512x384, 12 Layer 2, 13 Layer 2 on 1024x768
+	input  wire [3:0]  mode,         // 0 standard, 1 screen 1, 2 hicolour, 3 hires, 4 16 colours, 5 noflic, 6 ULA+, 7 512x192, 8 16C 1024x768, 9 512 multicolour, 10 512 on 1024x768, 11 512x384, 12 Layer 2, 13 Layer 2 on 1024x768, 14 the standard / Timex screen on 1024x768
 	input  wire [23:0] pic,          // the picture {R, G, B}, lined up with the window
 	output reg  [23:0] rgb
 );
@@ -63,7 +63,8 @@ always @* begin
 	case (s1_row)
 		5'd1: vstr = (ffm == 2'd0) ? "Palette " : (ffm == 2'd1) ? "Timex   " : "Off     ";
 		5'd2: vstr = set[2] ? "On      " : "Off     ";
-		5'd3: vstr = (set[21:20] == 2'd0) ? "Off     " : (set[21:20] == 2'd1) ? "16C     " : "16C+512 ";
+		5'd3: vstr = (set[21:20] == 2'd0) ? "Off     " : (set[21:20] == 2'd1) ? "16C     " : (set[21:20] == 2'd2) ? "ZX      " :
+			"All     ";
 		5'd4: vstr = (set[18:17] == 2'd0) ? "Colour  " : (set[18:17] == 2'd1) ? "Mono    " : "Off     ";
 		5'd5: vstr = set[22] ? "On      " : "Off     ";
 		5'd6: vstr = set[19] ? "On      " : "Off     ";
@@ -93,6 +94,7 @@ always @* case (mode)
 	4'd11: mstr = "512x384 ";
 	4'd12: mstr = "Layer 2 ";
 	4'd13: mstr = "L2 1024 ";
+	4'd14: mstr = "ZX 1024 ";
 	default: mstr = "Standard";
 endcase
 
