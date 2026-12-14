@@ -5,6 +5,8 @@
 // switches to 1024x768 at 54 MHz (full = 1: the top selects clk_pix 54 / TMDS 270 MHz): the paper without border,
 // 16C x 4, 512x192 x 2 / x 4, 512x384 x 2 (even lines screen 5, odd lines screen 7); lines of 512 points fetched
 // from the SDRAM by full1024 (frame locked to the host, the lines are read at output time).
+// Next Layer 2 (OSD item, 720x576 only): layer2 keeps the 256x192 x 8-bit layer in the SDRAM and fetches a line
+// every host line into fbuf (free outside 1024x768); a non-transparent Layer 2 point covers the ULA picture.
 module zx_core #(
 	parameter FETCH_LEAD = 3,
 	parameter SDRAM_INIT = 8192,   // power-up wait of the SDRAM in 54 MHz clocks (shorter in simulation)
@@ -74,6 +76,9 @@ wire [7:0] up_d, up_reg, up_mode, up_last, up_q3;
 wire kb_we;
 wire [7:0] kb_rows;
 wire [4:0] kb_d;
+wire mw_we, io_we;
+wire [15:0] w_a;
+wire [7:0] w_d;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
 	.bus_nwr(bus_nwr), .bus_nrd(bus_nrd), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
 	.kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
@@ -81,7 +86,7 @@ zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nm
 	.up_last(up_last),
 	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .border_bri(border_bri), .p7ffd(p7ffd), .pff(pff),
 	.peff7(peff7), .dos(dos), .host_reset(host_reset), .pal_we(pal_we), .pal_d(pal_d),
-	.sh_we(sh_we), .sh_addr(sh_addr));
+	.sh_we(sh_we), .sh_addr(sh_addr), .mw_we(mw_we), .io_we(io_we), .w_a(w_a), .w_d(w_d));
 
 // OSD menu and the settings
 wire osd_on, ld_done, ld_ok, sv_start, sv_busy, sv_done, sv_ok;
@@ -124,25 +129,34 @@ always @(posedge clk_sys) begin
 end
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
-// the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour, 10: 512 on 1024x768, 11: 512x384)
-wire [3:0] mode = full ? (m16_on ? 4'd8 : full_x384 ? 4'd11 : 4'd10) : (opt_m16 && peff7[0]) ? 4'd4 :
+// the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour, 10: 512 on 1024x768, 11: 512x384,
+// 12: Layer 2 shown)
+wire l2_shown;
+wire [3:0] mode = (l2_shown && !full) ? 4'd12 : full ? (m16_on ? 4'd8 : full_x384 ? 4'd11 : 4'd10) : (opt_m16 && peff7[0]) ? 4'd4 :
 	m512 ? (x384_720 ? 4'd11 : (mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
 	pff[0] ? 4'd1 : 4'd0;
 
 // SDRAM: shadow of the whole host RAM (16 colours read pages 4 / 6 from it)
 wire sd_rd, sd_done, sd_ready, sd_req, sd_we, sd_ack, r_sd_rd, f_sd_rd, f_busy;
-wire [16:0] sd_raddr, sd_addr, r_sd_addr, f_sd_addr;
+wire [16:0] sd_raddr, r_sd_addr, f_sd_addr;
+wire [21:0] sd_addr;
+wire sd_bl8, l2_sw, l2_brd, l2_bdone;
+wire [21:0] l2_sw_addr, l2_baddr;
+wire [7:0] l2_sw_data;
+wire [63:0] sd_q64, l2_bdata;
 // reads: the renderer, or full1024 (1024x768: the renderer then has no SDRAM mode)
 assign sd_rd = r_sd_rd | f_sd_rd;
 assign sd_raddr = f_busy ? f_sd_addr : r_sd_addr;
 wire [7:0] sd_rdata, sd_wdata, sd_q;
 wire [15:0] sd_late;
 wire sd_overflow;
-sdram_port u_sdp (.clk(clk_sys), .ready(sd_ready), .wr(sh_we), .wr_addr(sh_addr), .wr_data(vram_wd),
-	.rd(sd_rd), .rd_addr(sd_raddr), .rd_done(sd_done), .rd_data(sd_rdata), .overflow(sd_overflow),
-	.req(sd_req), .we(sd_we), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack), .rdata(sd_q));
-sdram_ctrl #(.INIT_WAIT(SDRAM_INIT)) u_sdc (.clk(clk_sdr), .req(sd_req), .we(sd_we), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack),
-	.rdata(sd_q), .ready(sd_ready), .dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm),
+sdram_port u_sdp (.clk(clk_sys), .ready(sd_ready), .wr(sh_we), .wr_addr({5'd0, sh_addr}), .wr_data(vram_wd),
+	.wr2(l2_sw), .wr2_addr(l2_sw_addr), .wr2_data(l2_sw_data),
+	.rd(sd_rd), .rd_addr({5'd0, sd_raddr}), .rd_done(sd_done), .rd_data(sd_rdata), .overflow(sd_overflow),
+	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
+	.req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack), .rdata(sd_q), .rdata64(sd_q64));
+sdram_ctrl #(.INIT_WAIT(SDRAM_INIT)) u_sdc (.clk(clk_sdr), .req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack),
+	.rdata(sd_q), .rdata64(sd_q64), .ready(sd_ready), .dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm),
 	.dram_nras(dram_nras), .dram_ncas(dram_ncas), .dram_nwe(dram_nwe));
 
 zx_vram u_vram (.clk(clk_sys), .we(vram_we), .waddr(vram_waddr), .wdata(vram_wd), .raddr(vram_raddr), .rdata(vram_rd));
@@ -199,6 +213,16 @@ full1024 u_full (.clk(clk_sys), .req_tg(fr_tg), .req_y(fr_y), .req_half(fr_half)
 	.req_s(fr_s), .scr(p7ffd[3]), .m16(m16_on), .mono(set[17]), .mc(mc8), .fl(ffc[4] && !opt_fc),
 	.sd_rd(f_sd_rd), .sd_addr(f_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .busy(f_busy), .late(f_late),
 	.pidx(f_pidx), .prgb(f_prgb), .fb_we(fb_we), .fb_addr(fb_waddr), .fb_data(fb_wd));
+// Next Layer 2 (set[23] = off)
+wire l2_fb_we;
+wire [9:0] l2_fb_addr;
+wire [12:0] l2_fb_data;
+wire [15:0] l2_late;
+layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !full && !set[23]), .io_we(io_we), .mw_we(mw_we),
+	.wa(w_a), .wd(w_d), .t_tick(t_tick), .hpos(hpos), .line(line),
+	.sw(l2_sw), .sw_addr(l2_sw_addr), .sw_data(l2_sw_data),
+	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
+	.fb_we(l2_fb_we), .fb_addr(l2_fb_addr), .fb_data(l2_fb_data), .shown(l2_shown), .late(l2_late));
 zx_ulapal u_ulapal (.clk(clk_sys), .we(up_we), .widx(up_idx), .wd(up_d),
 	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2), .ridx3(up_reg[5:0]), .q3(up_q3));
 
@@ -218,14 +242,16 @@ always @(posedge clk_sys) if (t_tick && locked && line == ev_line && hpos == 9'd
 
 // ---------------------------------------------------------------- clk_pix: output side
 reg [2:0] sync_s = 3'd0;
-reg [1:0] lock_s = 2'd0, full_s = 2'd0, x384_s = 2'd0, x7_s = 2'd0;
+reg [1:0] lock_s = 2'd0, full_s = 2'd0, x384_s = 2'd0, x7_s = 2'd0, l2_s = 2'd0;
 always @(posedge clk_pix) begin
 	sync_s <= {sync_s[1:0], sync_tg};
 	lock_s <= {lock_s[0], locked};
 	full_s <= {full_s[0], full};
 	x384_s <= {x384_s[0], full_x384};
 	x7_s <= {x7_s[0], x384_720};
+	l2_s <= {l2_s[0], l2_shown};
 end
+wire p_l2 = l2_s[1];                                  // Layer 2 shown
 wire p_x7 = x7_s[1];                                  // 512x384 on 720x576
 wire p_full = full_s[1];
 wire p_x384 = x384_s[1];
@@ -267,10 +293,17 @@ assign fr_tg = fr_tg_r;
 assign fr_y = fr_y_r;
 assign fr_half = fr_half_r;
 assign fr_s = fr_s_r;
-reg [11:0] fbuf [0:1023];
-reg [11:0] fb_q = 12'd0;
-always @(posedge clk_sys) if (fb_we) fbuf[fb_waddr] <= fb_wd;
-always @(posedge clk_pix) fb_q <= fbuf[{p_x384 ? xv[1] : xv[2], xh[9:1]}];
+// fbuf: 1024x768 lines (full1024), else the Layer 2 lines {transparent, R G B} at {host line[0], 0, x}
+reg [12:0] fbuf [0:1023];
+reg [12:0] fb_q = 13'd0;
+wire fbw = full ? fb_we : l2_fb_we;
+wire [9:0] fbw_a = full ? fb_waddr : l2_fb_addr;
+wire [12:0] fbw_d = full ? {1'b0, fb_wd} : l2_fb_data;
+always @(posedge clk_sys) if (fbw) fbuf[fbw_a] <= fbw_d;
+wire [9:0] lb_x;
+wire [9:0] l2x = lb_x - 10'd128;                      // paper from line buffer x 128 (T 68), 2 points a pixel
+wire l2_in = (lb_x >= 10'd128) && (lb_x < 10'd640);
+reg l2_in_q = 1'b0;
 
 wire hs_n = p_full ? hsx : hs7;
 wire vs_n = p_full ? vsx : vs7;
@@ -296,7 +329,11 @@ wire [1:0] p_scl = p_set[14:13];
 // output line v shows host line 32 + shift Y + v / 2: line buffer parity = v[1] ^ shift Y[0];
 // x = h + 24 - 2 * shift X (the buffer starts at T 36)
 wire [23:0] lb_q;
-wire [9:0] lb_x = h + 10'd24 - {{4{p_hsh[4]}}, p_hsh, 1'b0};
+assign lb_x = h + 10'd24 - {{4{p_hsh[4]}}, p_hsh, 1'b0};
+always @(posedge clk_pix) begin
+	fb_q <= fbuf[p_full ? {p_x384 ? xv[1] : xv[2], xh[9:1]} : {v[1] ^ p_vsh[0], 1'b0, l2x[8:1]}];
+	l2_in_q <= l2_in && p_l2;
+end
 line_buf u_lb (.wclk(clk_sys), .we(lb_we1), .waddr(lb_waddr1), .wdata(lb_rgb),
 	.rclk(clk_pix), .raddr({v[1] ^ p_vsh[0], lb_x}), .rdata(lb_q));
 
@@ -316,8 +353,11 @@ wire [11:0] lqs = v[0] ? lq2 : lq1;
 function [4:0] ch2(input [3:0] a, input [3:0] b, input one, input [3:0] c);
 	ch2 = one ? {c, 1'b0} : {1'b0, a} + {1'b0, b};
 endfunction
-wire [7:0] lr = lv8(ch2(lq1[11:8], lq2[11:8], p_x7, lqs[11:8])), lg = lv8(ch2(lq1[7:4], lq2[7:4], p_x7, lqs[7:4])),
-	lb = lv8(ch2(lq1[3:0], lq2[3:0], p_x7, lqs[3:0]));
+// Layer 2 over it: a non-transparent point shown as one colour
+wire l2_pt = l2_in_q && !fb_q[12];
+wire [7:0] lr = lv8(ch2(lq1[11:8], lq2[11:8], p_x7 || l2_pt, l2_pt ? fb_q[11:8] : lqs[11:8])),
+	lg = lv8(ch2(lq1[7:4], lq2[7:4], p_x7 || l2_pt, l2_pt ? fb_q[7:4] : lqs[7:4])),
+	lb = lv8(ch2(lq1[3:0], lq2[3:0], p_x7 || l2_pt, l2_pt ? fb_q[3:0] : lqs[3:0]));
 function [7:0] scan(input [7:0] x, input [1:0] m);
 	scan = (m == 2'd1) ? x - {2'b00, x[7:2]} : (m == 2'd2) ? {1'b0, x[7:1]} : x;
 endfunction

@@ -1,6 +1,8 @@
-// SDRAM controller for MT48LC32M8A2 (8 bit), clk = 54 MHz, CAS latency 2, single accesses with auto precharge.
+// SDRAM controller for MT48LC32M8A2 (8 bit), clk = 54 MHz, CAS latency 2, single accesses with auto precharge, or a
+// burst read of 8 bytes (bl8: one ACT, 8 READs on columns addr[9:3] 0..7 back to back, the last one with auto
+// precharge; rdata64 = the 8 bytes, the first in [7:0], valid on ack).
 // Scheme of divgmx_basic (proven on this board at 84 MHz): commands / data out on the falling clk edge, DRAM_CLK =
-// clk (through DDIO), read data captured on a rising edge. Bank 0 only: row = addr[16:10], column = addr[9:0].
+// clk (through DDIO), read data captured on a rising edge. Bank 0 only: row = addr[21:10], column = addr[9:0].
 // Request interface (another, related clock domain, e.g. 108 MHz of the same PLL): the requester sets we / addr /
 // wdata, then toggles req; they stay stable until ack toggles back (rdata valid then).
 // Refresh: one AUTO REFRESH every REF_PERIOD clocks (8192 rows / 64 ms = 7.8 us; 400 x 18.5 ns = 7.4 us).
@@ -11,10 +13,12 @@ module sdram_ctrl #(
 	input  wire        clk,
 	input  wire        req,          // toggle
 	input  wire        we,
-	input  wire [16:0] addr,
+	input  wire        bl8,          // burst read of 8 (with we = 0)
+	input  wire [21:0] addr,
 	input  wire [7:0]  wdata,
 	output reg         ack = 1'b0,   // toggle
 	output reg  [7:0]  rdata = 8'd0,
+	output reg  [63:0] rdata64 = 64'd0,
 	output reg         ready = 1'b0, // init done
 	// SDRAM pins (DRAM_CLK made outside: DDIO of clk)
 	inout  wire [7:0]  dram_dq,
@@ -47,14 +51,15 @@ end
 assign dram_dq = oe ? dq_o : 8'hzz;
 
 localparam S_INIT = 4'd0, S_PRE = 4'd1, S_REF1 = 4'd2, S_REF2 = 4'd3, S_MRS = 4'd4, S_IDLE = 4'd5,
-           S_RCD = 4'd6, S_CMD = 4'd7, S_WAIT = 4'd8;
+           S_RCD = 4'd6, S_CMD = 4'd7, S_WAIT = 4'd8, S_BRD = 4'd9;
 
 reg [3:0] st = S_INIT;
 reg [13:0] cnt = 14'd0;
 reg [8:0] ref_cnt = 9'd0;
 reg req_seen = 1'b0;
-reg op_we = 1'b0;
-reg [16:0] op_a = 17'd0;
+reg op_we = 1'b0, op_bl8 = 1'b0;
+reg [21:0] op_a = 22'd0;
+reg [2:0] rcnt = 3'd0, ccnt = 3'd0;  // burst: READs issued, bytes captured
 reg [7:0] op_d = 8'd0;
 reg [2:0] rd_pipe = 3'd0;        // read data capture: 3 rising edges after the READ decision edge
 
@@ -68,7 +73,9 @@ always @(posedge clk) begin
 	rd_pipe <= {rd_pipe[1:0], 1'b0};
 	if (rd_pipe[2]) begin
 		rdata <= dram_dq;
-		ack <= ~ack;
+		rdata64 <= {dram_dq, rdata64[63:8]};
+		ccnt <= ccnt + 3'd1;
+		if (!op_bl8 || ccnt == 3'd7) ack <= ~ack;
 	end
 
 	case (st)
@@ -98,9 +105,9 @@ always @(posedge clk) begin
 				st <= S_WAIT;
 			end else if (req != req_seen) begin
 				req_seen <= req;
-				op_we <= we; op_a <= addr; op_d <= wdata;
+				op_we <= we; op_bl8 <= bl8 && !we; op_a <= addr; op_d <= wdata; ccnt <= 3'd0;
 				cmd <= C_ACT;
-				a_n <= {6'd0, addr[16:10]};      // row
+				a_n <= {1'b0, addr[21:10]};      // row
 				st <= S_RCD;
 			end
 		end
@@ -111,12 +118,24 @@ always @(posedge clk) begin
 				cmd <= C_WR; oe_n <= 1'b1; dq_n <= op_d;
 				ack <= ~ack;
 				cnt <= 14'd4;                    // tWR + tRP before the next ACT (tRC 66 ns from ACT)
+				st <= S_WAIT;
+			end else if (op_bl8) begin
+				cmd <= C_RD; a_n <= {3'b000, op_a[9:3], 3'd0};
+				rd_pipe <= {rd_pipe[1:0], 1'b1};
+				rcnt <= 3'd1;
+				st <= S_BRD;
 			end else begin
 				cmd <= C_RD;
 				rd_pipe <= 3'b001;
 				cnt <= 14'd4;
+				st <= S_WAIT;
 			end
-			st <= S_WAIT;
+		end
+		S_BRD: begin
+			cmd <= C_RD; a_n <= {2'b00, rcnt == 3'd7, op_a[9:3], rcnt};
+			rd_pipe <= {rd_pipe[1:0], 1'b1};
+			rcnt <= rcnt + 3'd1;
+			if (rcnt == 3'd7) begin cnt <= 14'd4; st <= S_WAIT; end
 		end
 		S_WAIT: if (cnt == 14'd0) st <= S_IDLE; else cnt <= cnt - 14'd1;
 		default: st <= S_IDLE;

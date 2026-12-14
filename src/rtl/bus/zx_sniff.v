@@ -14,6 +14,7 @@
 // up_mode, up_last give the byte).
 // TR-DOS (as the Pentagon): on by an M1 fetch from #3Dxx with ROM 48 (#7FFD D4), off by an M1 fetch from #4000+.
 // Every RAM write (#4000-#FFFF) also goes out as a shadow write {page, offset} for the SDRAM.
+// Every memory write (mw_we) and OUT (io_we) also goes out raw: address w_a, data w_d (Layer 2).
 module zx_sniff #(
 	parameter FILT = 4
 ) (
@@ -55,7 +56,12 @@ module zx_sniff #(
 	output reg  [4:0]  kb_d = 5'h1F,
 	// shadow of the whole RAM (SDRAM): {page 2..0, offset 13..0}
 	output reg         sh_we = 1'b0,
-	output reg  [16:0] sh_addr = 17'd0
+	output reg  [16:0] sh_addr = 17'd0,
+	// raw writes
+	output reg         mw_we = 1'b0,
+	output reg         io_we = 1'b0,
+	output reg  [15:0] w_a = 16'd0,
+	output reg  [7:0]  w_d = 8'd0
 );
 
 reg [15:0] a1, a2;
@@ -119,6 +125,9 @@ always @(posedge clk) begin
 	sh_we <= 1'b0;
 	pal_we <= 1'b0;
 	up_we <= 1'b0;
+	mw_we <= 1'b0;
+	io_we <= 1'b0;
+	if (strobe) begin w_a <= a2; w_d <= d2; end
 	if (!rst_s[1]) begin if (rst_cnt != 4'd15) rst_cnt <= rst_cnt + 4'd1; end else rst_cnt <= 4'd0;
 	if (reset) begin
 		p7ffd <= 8'd0;
@@ -136,6 +145,7 @@ always @(posedge clk) begin
 	end
 	else if (strobe) begin
 		if (mreq) begin
+			mw_we <= 1'b1;
 			vram_addr <= {a2[15], a2[13:0]};
 			vram_d <= d2;
 			sh_we <= (a2[15:14] != 2'b00);
@@ -147,6 +157,7 @@ always @(posedge clk) begin
 				vram_addr[14] <= p7ffd[1];      // 5 = 101 -> 0, 7 = 111 -> 1
 			end
 		end else if (iorq && !m1) begin
+			io_we <= 1'b1;
 			if (!a2[0]) begin border <= d2[2:0]; border_bri <= !a2[3]; end
 			if (!a2[15] && !a2[1] && !p7ffd[5]) p7ffd <= d2;
 			if (a2[7:0] == 8'hFF && !dos) begin

@@ -132,6 +132,7 @@ reg x7 = 0;                      // +mode=405 / 406 / 407: 512x384 on 720x576 (c
 reg [7:0] m6 [0:16383];
 integer m1024 = 0;
 reg gs = 0;                      // +mode=200: gigascreen (noflic)
+reg l2 = 0;                      // +mode=800: Next Layer 2
 reg [7:0] m7 [0:16383];
 reg [11:0] tpal [0:15];         // palette model {R, G, B}
 // #xxFF write giving the palette entry the colour c (data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15, B: D0 D5 A8 A13})
@@ -167,6 +168,7 @@ initial begin
 	if (mode == 200) begin gs = 1; mode = 0; end
 	if (mode == 300) begin ul = 1; mode = 0; end
 	if (mode == 501) begin fcm = 1; mode = 0; end
+	if (mode == 800) begin l2 = 1; mode = 0; end
 	if (mode == 600 || mode == 601) r384 = 1;
 	if (mode >= 700 && mode <= 704) begin
 		r1024 = 1; m1024 = mode;
@@ -246,6 +248,7 @@ initial begin
 	if (fcm) fc_run;
 	if (r384) r384_run;
 	if (r1024) r1024_run;
+	if (l2) l2_run;
 	if (opt_pal) begin
 		wait_ft(CAP, 50 * 224 + 20);
 		io_write(16'h00FE, 8'd2);
@@ -414,17 +417,17 @@ end
 
 // ---------------------------------------------------------------- +mode=100: the OSD
 reg [7:0] ofont [0:767];
-reg [7:0] otext [0:511];
+reg [7:0] otext [0:543];
 initial begin $readmemh("osd_font.hex", ofont); $readmemh("osd_text.hex", otext); end
-reg [63:0] tval [1:13];
+reg [63:0] tval [1:14];
 function [7:0] ochar(input integer row, input integer col);
 	reg [63:0] t;
 	begin
 		ochar = otext[row * 32 + col];
 		t = 64'h2020202020202020;
-		if (row >= 1 && row <= 13 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
-		if (row == 14 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
-		if (row == 14 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
+		if (row >= 1 && row <= 14 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
+		if (row == 15 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
+		if (row == 15 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
 	end
 endfunction
 
@@ -449,7 +452,7 @@ task osd_run;
 		// open
 		tkb = K_CS | K_SS | K_M; scan_ms(12.0); tkb = 0; scan_ms(0.5);
 		if (u_core.osd_on !== 1'b1) osd_fail("menu did not open");
-		press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
+		press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
 		press(K_6); press(K_8);                            // shift Y +1
 		press(K_6); press(K_8);                            // scanlines 25 % -> 50 %
 		press(K_6); press(K_ENT);                          // save
@@ -457,7 +460,7 @@ task osd_run;
 		$display("osd: sel %0d, settings %h, save state %0d; flash %h %h %h %h %h %h, %0d erases, %0d programs, %0d errors",
 			u_core.sel, u_core.set, u_core.sv_st, u_flash.mem[0], u_flash.mem[1], u_flash.mem[2], u_flash.mem[3],
 			u_flash.mem[4], u_flash.mem[5], u_flash.erases, u_flash.programs, u_flash.errors);
-		if (u_core.sel !== 4'd11) osd_fail("item not Save");
+		if (u_core.sel !== 4'd12) osd_fail("item not Save");
 		if (u_core.set !== 24'h004114) osd_fail("settings not 4114");
 		if (u_core.sv_st !== 2'd2) osd_fail("save not ok");
 		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h56 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
@@ -469,18 +472,18 @@ task osd_run;
 		wait (cap == 2);
 		save_ppm("out/f1_m100a.ppm");
 		tval[1] = "Palette "; tval[2] = "On      "; tval[3] = "Off     "; tval[4] = "Colour  "; tval[5] = "Off     ";
-		tval[6] = "Off     "; tval[7] = "Auto    "; tval[8] = "On      "; tval[9] = "+2      "; tval[10] = "+1      ";
-		tval[11] = "50%     "; tval[12] = "Saved   "; tval[13] = "        ";
+		tval[6] = "Off     "; tval[7] = "Auto    "; tval[8] = "On      "; tval[9] = "On      "; tval[10] = "+2      ";
+		tval[11] = "+1      "; tval[12] = "50%     "; tval[13] = "Saved   "; tval[14] = "        ";
 		bad = 0; nchk = 0;
-		for (row = 0; row < 16; row = row + 1)
+		for (row = 0; row < 17; row = row + 1)
 			for (col = 0; col < 32; col = col + 1) begin
 				c8 = ochar(row, col);
 				for (ln2 = 0; ln2 < 8; ln2 = ln2 + 1)
 					for (px = 0; px < 8; px = px + 1) begin
 						bit2 = ofont[(c8 - 8'h20) * 8 + ln2][7 - px];
-						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 12) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
-							bit2 ? ((row >= 14) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
-						if (row == 0 || row == 12 || bit2)
+						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 13) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
+							bit2 ? ((row >= 15) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
+						if (row == 0 || row == 13 || bit2)
 							for (yy2 = 0; yy2 < 2; yy2 = yy2 + 1)
 								for (xx = 0; xx < 2; xx = xx + 1) begin
 									got = img[(176 + row * 16 + ln2 * 2 + yy2) * 720 + 104 + col * 16 + px * 2 + xx];
@@ -853,5 +856,83 @@ initial if ($test$plusargs("lock")) begin
 end
 
 initial if (!$test$plusargs("lock")) begin #200_000_000; $display("FAIL: timeout (cap %0d, locked %0d, frame %0d)", cap, locked, tb_frame); $finish; end
+
+
+// ---------------------------------------------------------------- +mode=800: Next Layer 2
+// Over the mode 0 screen (palette on): Layer 2 written through #123B into the shadow bank #13 = 9 (thirds 0, 1 by
+// D7..D6, the third one by the bank offset D4 = 1, D2..D0 = 2), shown from #12 = 9 by #69 D7; palette: entries 0..15
+// of the first Layer 2 palette by #41 (entry 5 = #E3: transparent), entry 16 by #44, 4 writes into the second
+// palette (not shown); scroll X 5, Y 7; clip x 16..239, y 8..183. Every paper point checked: Layer 2 colour, or the
+// ULA point where transparent (colour #E3 or outside the clip). The layer writes go through the shadow FIFO (no
+// overflow), the fetch is never late.
+reg [7:0] l2m [0:49151];
+reg [8:0] l2p [0:255];
+task nreg(input [7:0] r, input [7:0] d); begin io_write(16'h243B, r); io_write(16'h253B, d); end endtask
+function [23:0] l2_rgb(input [8:0] c);
+	reg [3:0] r4, g4, b4;
+	begin
+		r4 = {c[8:6], c[8]}; g4 = {c[5:3], c[5]}; b4 = {c[2:0], c[2]};
+		l2_rgb = {r4, r4, g4, g4, b4, b4};
+	end
+endfunction
+integer l2x, l2sx, l2sy, l2_t0;
+reg [7:0] l2b;
+task l2_run;
+	begin
+		for (i = 0; i < 256; i = i + 1) l2p[i] = {i[7:0], i[1] | i[0]};
+		for (i = 0; i < 49152; i = i + 1) l2m[i] = i * 7 + (i >> 8) * 13;
+		nreg(8'h13, 8'd9); nreg(8'h12, 8'd8);
+		l2_t0 = tb_frame;
+		io_write(16'h123B, 8'h09);                         // write map, shadow, third 0
+		for (i = 0; i < 16384; i = i + 1) mem_write(i, l2m[i]);
+		io_write(16'h123B, 8'h49);                         // third 1
+		for (i = 0; i < 16384; i = i + 1) mem_write(i, l2m[16384 + i]);
+		io_write(16'h123B, 8'h09); io_write(16'h123B, 8'h12);   // third 0 + offset 2
+		for (i = 0; i < 16384; i = i + 1) mem_write(i, l2m[32768 + i]);
+		io_write(16'h123B, 8'h10); io_write(16'h123B, 8'h00);   // offset 0, mapping off
+		mem_write(16'h0000, 8'h00);                        // not mapped: must not reach the layer
+		$display("l2: layer written in %0d frames", tb_frame - l2_t0);
+		nreg(8'h43, 8'h50); nreg(8'h40, 8'd0);             // second palette: 4 writes, not shown
+		for (i = 0; i < 4; i = i + 1) nreg(8'h41, 8'hFF);
+		nreg(8'h43, 8'h10); nreg(8'h40, 8'd0);             // first palette
+		for (i = 0; i < 16; i = i + 1) begin
+			l2b = (i == 5) ? 8'hE3 : i * 29 + 7;
+			nreg(8'h41, l2b); l2p[i] = {l2b, l2b[1] | l2b[0]};
+		end
+		nreg(8'h44, 8'h5C); nreg(8'h44, 8'h01); l2p[16] = {8'h5C, 1'b1};
+		nreg(8'h16, 8'd5); nreg(8'h17, 8'd7);
+		nreg(8'h1C, 8'h01); nreg(8'h18, 8'd16); nreg(8'h18, 8'd239); nreg(8'h18, 8'd8); nreg(8'h18, 8'd183);
+		nreg(8'h12, 8'd9);
+		nreg(8'h69, 8'h80);                                // visible
+		cap = 0; cap_frame = tb_frame + 2;
+		wait (cap == 2);
+		save_ppm("out/f1_m800.ppm");
+		bad = 0;
+		for (ln = 0; ln < 192; ln = ln + 1)
+			for (ox = 0; ox < 512; ox = ox + 1) begin
+				l2x = ox / 2;
+				l2sx = (l2x + 5) % 256; l2sy = (ln + 7) % 192;
+				l2b = l2m[l2sy * 256 + l2sx];
+				if (l2x < 16 || l2x > 239 || ln < 8 || ln > 183 || l2p[l2b][8:1] == 8'hE3) want = zx_rgb(expect_px(ln, ox));
+				else want = l2_rgb(l2p[l2b]);
+				for (y = 0; y < 2; y = y + 1) begin
+					got = img[(2 * (48 + ln) + y) * 720 + 104 + ox];
+					if (got !== want) begin
+						if (bad < 5) $display("l2 mismatch: line %0d x %0d got %h want %h (byte %h)", ln, ox, got, want, l2b);
+						bad = bad + 1;
+					end
+				end
+			end
+		got = img[2 * (40 - 32) * 720 + 10];
+		if (got !== zx_rgb(4'd7)) begin bad = bad + 1; $display("l2 border: got %h want %h", got, zx_rgb(4'd7)); end
+		if (bad) osd_fail("Layer 2 picture"); else $display("l2: all paper points and the border right");
+		$display("l2: late lines %0d, SDRAM overflow %0d, mode %0d", u_core.l2_late, u_core.sd_overflow, u_core.mode);
+		if (u_core.l2_late != 0) osd_fail("Layer 2 fetch late");
+		if (u_core.sd_overflow) osd_fail("SDRAM write FIFO overflow");
+		if (u_core.mode != 4'd12) osd_fail("mode not Layer 2");
+		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
+		$finish;
+	end
+endtask
 
 endmodule
