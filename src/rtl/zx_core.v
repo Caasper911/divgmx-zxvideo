@@ -118,7 +118,11 @@ wire m16_on = opt_m16 && peff7[0];
 // back and forth must not make the monitor resync all the time); off at once without the host
 // set[21:20]: 0 off, 1 16C, 2 (3) 16C + 512x192; set[22]: 512x192 shown as 512x384 (both outputs, mono / colour
 // 8x8 / multicolour)
-wire full_want = locked && ((set[21:20] != 2'd0 && m16_on) || (set[21] && m512));
+// Layer 2 shown by the program goes to 1024x768 too (item 16C / 16C+512) over the standard screen or 16C, not over
+// 512x192 (512 points + the layer do not fit a buffer half)
+wire l2_vis_r;
+wire l2_vis = l2_vis_r && !set[23];
+wire full_want = locked && ((set[21:20] != 2'd0 && (m16_on || (l2_vis && !m512))) || (set[21] && m512));
 wire full_x384 = set[22] && m512 && !m16_on;
 wire x384_720 = set[22] && m512 && !full;
 reg [3:0] full_cnt = 4'd0;
@@ -134,9 +138,10 @@ end
 wire nofl_on;
 wire signed [4:0] vsh = set[12:8];
 // the mode shown in the OSD status row (8: 16C 1024x768, 9: 512 multicolour, 10: 512 on 1024x768, 11: 512x384,
-// 12: Layer 2 shown)
+// 12: Layer 2 shown, 13: Layer 2 on 1024x768 / its standard screen)
 wire l2_shown;
-wire [3:0] mode = (l2_shown && !full) ? 4'd12 : full ? (m16_on ? 4'd8 : full_x384 ? 4'd11 : 4'd10) : (opt_m16 && peff7[0]) ? 4'd4 :
+wire [3:0] mode = full ? ((m16_on && !l2_shown) ? 4'd8 : !m512 || m16_on ? 4'd13 : full_x384 ? 4'd11 : 4'd10) :
+	l2_shown ? 4'd12 : (opt_m16 && peff7[0]) ? 4'd4 :
 	m512 ? (x384_720 ? 4'd11 : (mc8 && !set[17]) ? 4'd9 : 4'd7) : nofl_on ? 4'd5 : ulap ? 4'd6 : !opt_timex ? 4'd0 : pff[2] ? 4'd3 : pff[1] ? 4'd2 :
 	pff[0] ? 4'd1 : 4'd0;
 
@@ -213,8 +218,9 @@ wire fb_we;
 wire [9:0] fb_waddr;
 wire [15:0] f_late;
 wire [11:0] fb_wd;
+wire f_go;
 full1024 u_full (.clk(clk_sys), .req_tg(fr_tg), .req_y(fr_y), .req_half(fr_half), .req_x384(full_x384),
-	.req_s(fr_s), .scr(p7ffd[3]), .m16(m16_on), .mono(set[17]), .mc(mc8), .fl(ffc[4] && !opt_fc),
+	.req_s(fr_s), .scr(p7ffd[3]), .m16(m16_on), .std(!m16_on && !m512), .go(f_go), .mono(set[17]), .mc(mc8), .fl(ffc[4] && !opt_fc),
 	.sd_rd(f_sd_rd), .sd_addr(f_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .busy(f_busy), .late(f_late),
 	.pidx(f_pidx), .prgb(f_prgb), .fb_we(fb_we), .fb_addr(fb_waddr), .fb_data(fb_wd));
 // Next Layer 2 (set[23] = off)
@@ -223,7 +229,9 @@ wire [9:0] l2_fb_addr;
 wire [12:0] l2_fb_data;
 wire [15:0] l2_late;
 wire l2_wmap;
-layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !full && !set[23]), .io_we(io_we), .mw_end(mw_end),
+wire l2_rdy;
+layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !set[23] && !(full && m512)), .io_we(io_we), .mw_end(mw_end),
+	.full(full), .f_go(f_go), .f_y(fr_y), .f_half(fr_half), .fb_rdy(l2_rdy), .vis_o(l2_vis_r),
 	.ea(we_a), .ed(we_d), .wa(w_a), .wd(w_d), .wmap_on(l2_wmap), .t_tick(t_tick), .hpos(hpos), .line(line),
 	.sw(l2_sw), .sw_addr(l2_sw_addr), .sw_data(l2_sw_data),
 	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
@@ -251,7 +259,7 @@ always @(posedge clk_sys) if (t_tick && locked && line == ev_line && hpos == 9'd
 
 // ---------------------------------------------------------------- clk_pix: output side
 reg [2:0] sync_s = 3'd0;
-reg [1:0] lock_s = 2'd0, full_s = 2'd0, x384_s = 2'd0, x7_s = 2'd0, l2_s = 2'd0;
+reg [1:0] lock_s = 2'd0, full_s = 2'd0, x384_s = 2'd0, x7_s = 2'd0, l2_s = 2'd0, w256_s = 2'd0;
 always @(posedge clk_pix) begin
 	sync_s <= {sync_s[1:0], sync_tg};
 	lock_s <= {lock_s[0], locked};
@@ -259,7 +267,9 @@ always @(posedge clk_pix) begin
 	x384_s <= {x384_s[0], full_x384};
 	x7_s <= {x7_s[0], x384_720};
 	l2_s <= {l2_s[0], l2_shown};
+	w256_s <= {w256_s[0], m16_on || !m512};
 end
+wire p_w256 = w256_s[1];                              // 1024x768: 256 points a line (16C / standard + Layer 2)
 wire p_l2 = l2_s[1];                                  // Layer 2 shown
 wire p_x7 = x7_s[1];                                  // 512x384 on 720x576
 wire p_full = full_s[1];
@@ -305,9 +315,21 @@ assign fr_s = fr_s_r;
 // fbuf: 1024x768 lines (full1024), else the Layer 2 lines {transparent, R G B} at {host line[0], 0, x}
 reg [12:0] fbuf [0:1023];
 reg [12:0] fb_q = 13'd0;
-wire fbw = full ? fb_we : l2_fb_we;
-wire [9:0] fbw_a = full ? fb_waddr : l2_fb_addr;
-wire [12:0] fbw_d = full ? {1'b0, fb_wd} : l2_fb_data;
+// writes: full1024 first; Layer 2 through an 8-entry FIFO (both write in 1024x768; layer2 waits while 4+ are queued)
+reg [22:0] l2q [0:7];
+reg [2:0] l2q_wp = 3'd0, l2q_rp = 3'd0;
+reg [3:0] l2q_n = 4'd0;
+assign l2_rdy = (l2q_n < 4'd4);
+wire l2q_pop = !fb_we && (l2q_n != 4'd0);
+always @(posedge clk_sys) begin
+	if (l2_fb_we) begin l2q[l2q_wp] <= {l2_fb_addr, l2_fb_data}; l2q_wp <= l2q_wp + 3'd1; end
+	if (l2q_pop) l2q_rp <= l2q_rp + 3'd1;
+	l2q_n <= l2q_n + {3'd0, l2_fb_we} - {3'd0, l2q_pop};
+end
+wire [22:0] l2q_o = l2q[l2q_rp];
+wire fbw = fb_we || l2q_pop;
+wire [9:0] fbw_a = fb_we ? fb_waddr : l2q_o[22:13];
+wire [12:0] fbw_d = fb_we ? {1'b0, fb_wd} : l2q_o[12:0];
 always @(posedge clk_sys) if (fbw) fbuf[fbw_a] <= fbw_d;
 wire [9:0] lb_x;
 wire [9:0] l2x = lb_x - 10'd128;                      // paper from line buffer x 128 (T 68), 2 points a pixel
@@ -339,10 +361,23 @@ wire [1:0] p_scl = p_set[14:13];
 // x = h + 24 - 2 * shift X (the buffer starts at T 36)
 wire [23:0] lb_q;
 assign lb_x = h + 10'd24 - {{4{p_hsh[4]}}, p_hsh, 1'b0};
+// 1024x768 with 256 points (p_w256): a point = 4 clocks; during point g - 1 the screen point g ({half, 0, g}, clock
+// 0) and the layer point g ({half, 1, g}, clock 1) are read, taken at clocks 1 / 2, shown from clock 0 of point g
+// (one clock behind xh, as the 512 path); the last clocks of a line read point 0 of the next line
+wire [8:0] xg = xh[10:2] + 9'd1;
+wire xwrap = (xh[10:2] == 9'd319);
+wire [9:0] xvn = xwrap ? xv + 10'd1 : xv;
+wire [7:0] gn = xwrap ? 8'd0 : xg[7:0];
+reg [12:0] u_n = 13'd0, l_n = 13'd0, u_c = 13'd0, l_c = 13'd0;
 always @(posedge clk_pix) begin
-	fb_q <= fbuf[p_full ? {p_x384 ? xv[1] : xv[2], xh[9:1]} : {v[1] ^ p_vsh[0], 1'b0, l2x[8:1]}];
+	fb_q <= fbuf[!p_full ? {v[1] ^ p_vsh[0], 1'b1, l2x[8:1]} : !p_w256 ? {p_x384 ? xv[1] : xv[2], xh[9:1]} :
+		{xvn[2], xh[1:0] == 2'd1, gn}];
 	l2_in_q <= l2_in && p_l2;
+	if (xh[1:0] == 2'd1) u_n <= fb_q;
+	if (xh[1:0] == 2'd2) l_n <= fb_q;
+	if (xh[1:0] == 2'd0) begin u_c <= u_n; l_c <= l_n; end
 end
+wire [11:0] fpt = !p_w256 ? fb_q[11:0] : (p_l2 && !l_c[12]) ? l_c[11:0] : u_c[11:0];
 line_buf u_lb (.wclk(clk_sys), .we(lb_we1), .waddr(lb_waddr1), .wdata(lb_rgb),
 	.rclk(clk_pix), .raddr({v[1] ^ p_vsh[0], lb_x}), .rdata(lb_q));
 
@@ -371,7 +406,7 @@ function [7:0] scan(input [7:0] x, input [1:0] m);
 	scan = (m == 2'd1) ? x - {2'b00, x[7:2]} : (m == 2'd2) ? {1'b0, x[7:1]} : x;
 endfunction
 wire [1:0] scl_now = (p_full ? xv[0] : v[0]) ? p_scl : 2'd0;
-wire [7:0] fr = {2{fb_q[11:8]}}, fg = {2{fb_q[7:4]}}, fbb = {2{fb_q[3:0]}};
+wire [7:0] fr = {2{fpt[11:8]}}, fg = {2{fpt[7:4]}}, fbb = {2{fpt[3:0]}};
 wire [23:0] pic = p_full ? {scan(fr, scl_now), scan(fg, scl_now), scan(fbb, scl_now)} :
 	host ? {scan(lr, scl_now), scan(lg, scl_now), scan(lb, scl_now)} : {tr, tg, tb};
 // the OSD window (512 x 240 at 104, 176 of 720x576) centred on 1024x768: coordinates - (152, 96)

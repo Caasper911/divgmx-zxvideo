@@ -143,6 +143,7 @@ reg [7:0] m6 [0:16383];
 integer m1024 = 0;
 reg gs = 0;                      // +mode=200: gigascreen (noflic)
 reg l2 = 0;                      // +mode=800: Next Layer 2
+integer l2x = 0;                 // +mode=705 / 706: Layer 2 on 1024x768 over the standard screen / 16C
 reg [7:0] m7 [0:16383];
 reg [11:0] tpal [0:15];         // palette model {R, G, B}
 // #xxFF write giving the palette entry the colour c (data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15, B: D0 D5 A8 A13})
@@ -179,6 +180,7 @@ initial begin
 	if (mode == 300) begin ul = 1; mode = 0; end
 	if (mode == 501) begin fcm = 1; mode = 0; end
 	if (mode == 800) begin l2 = 1; mode = 0; end
+	if (mode == 705 || mode == 706) begin l2 = 1; l2x = mode; mode = (mode == 706) ? 16 : 0; end
 	if (mode == 600 || mode == 601) r384 = 1;
 	if (mode >= 700 && mode <= 704) begin
 		r1024 = 1; m1024 = mode;
@@ -191,10 +193,10 @@ initial begin
 	// +mode=400: 512x192 colour (#EFF7 D1, blank flash = default Colour); 401: 512x192 mono (flash record)
 	opt_pal = !opt_timex;
 	// settings record in the flash: Timex for 1 2 6, scanlines 25 % for the OSD test, blank for the rest
-	exp_set = opt_timex ? 24'h000005 : osd ? 24'h002004 : (m1024 == 700) ? 24'h100004 : (m1024 == 701 || m1024 == 702) ? 24'h200004 : (m1024 == 703) ? 24'h600004 :
+	exp_set = l2x ? 24'h100004 : opt_timex ? 24'h000005 : osd ? 24'h002004 : (m1024 == 700) ? 24'h100004 : (m1024 == 701 || m1024 == 702) ? 24'h200004 : (m1024 == 703) ? 24'h600004 :
 		(m1024 == 704) ? 24'h620004 : (x7 && (mode == 400 || mode == 402)) ? 24'h400004 : (x7 && mode == 401) ? 24'h420004 : (mode == 401) ? 24'h020004 : fcm ? 24'h080004 : 24'h000004;
 	#1;
-	if (opt_timex || osd || mode == 401 || fcm || r1024 || x7) begin
+	if (opt_timex || osd || mode == 401 || fcm || r1024 || x7 || l2x) begin
 		u_flash.mem[0] = 8'h5A; u_flash.mem[1] = 8'h56; u_flash.mem[2] = exp_set[7:0];
 		u_flash.mem[3] = exp_set[15:8]; u_flash.mem[4] = exp_set[23:16];
 		u_flash.mem[5] = exp_set[7:0] ^ exp_set[15:8] ^ exp_set[23:16] ^ 8'hA5;
@@ -899,7 +901,7 @@ function [23:0] l2_rgb(input [8:0] c);
 		l2_rgb = {r4, r4, g4, g4, b4, b4};
 	end
 endfunction
-integer l2x, l2sx, l2sy, l2_t0;
+integer l2px, l2sx, l2sy, l2_t0;
 reg [7:0] l2b;
 task l2_run;
 	begin
@@ -928,16 +930,17 @@ task l2_run;
 		nreg(8'h1C, 8'h01); nreg(8'h18, 8'd16); nreg(8'h18, 8'd239); nreg(8'h18, 8'd8); nreg(8'h18, 8'd183);
 		nreg(8'h12, 8'd9);
 		nreg(8'h69, 8'h80);                                // visible
+		if (l2x) l2_1024;
 		cap = 0; cap_frame = tb_frame + 2;
 		wait (cap == 2);
 		save_ppm("out/f1_m800.ppm");
 		bad = 0;
 		for (ln = 0; ln < 192; ln = ln + 1)
 			for (ox = 0; ox < 512; ox = ox + 1) begin
-				l2x = ox / 2;
-				l2sx = (l2x + 5) % 256; l2sy = (ln + 7) % 192;
+				l2px = ox / 2;
+				l2sx = (l2px + 5) % 256; l2sy = (ln + 7) % 192;
 				l2b = l2m[l2sy * 256 + l2sx];
-				if (l2x < 16 || l2x > 239 || ln < 8 || ln > 183 || l2p[l2b][8:1] == 8'hE3) want = zx_rgb(expect_px(ln, ox));
+				if (l2px < 16 || l2px > 239 || ln < 8 || ln > 183 || l2p[l2b][8:1] == 8'hE3) want = zx_rgb(expect_px(ln, ox));
 				else want = l2_rgb(l2p[l2b]);
 				for (y = 0; y < 2; y = y + 1) begin
 					got = img[(2 * (48 + ln) + y) * 720 + 104 + ox];
@@ -956,6 +959,52 @@ task l2_run;
 		if (u_core.mode != 4'd12) osd_fail("mode not Layer 2");
 		$display("l2: ROM block on %0d clocks, %0d of them outside a mapped write", rom_blk_n, rom_blk_bad);
 		if (rom_blk_bad != 0 || rom_blk_n == 0) osd_fail("ROM block");
+		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
+		$finish;
+	end
+endtask
+
+// +mode=705 / 706: the same layer on 1024x768 (item 16C): over the standard screen (705, the card fetches it for the
+// layer) / over 16C (706); every point of 1024x768 checked (4x4 a point)
+function [23:0] exp_l2x(input integer x, input integer yy);
+	integer px, ln, sx, sy;
+	reg [7:0] b;
+	begin
+		px = x / 4; ln = yy / 4;
+		sx = (px + 5) % 256; sy = (ln + 7) % 192;
+		b = l2m[sy * 256 + sx];
+		if (px < 16 || px > 239 || ln < 8 || ln > 183 || l2p[b][8:1] == 8'hE3) exp_l2x = zx_rgb(expect_px(ln, px * 2));
+		else exp_l2x = l2_rgb(l2p[b]);
+	end
+endfunction
+integer l2l0;
+task l2_1024;
+	begin
+		wait (u_core.full);
+		$display("l2 1024: full on in frame %0d, mode %0d", tb_frame, u_core.mode);
+		xcap_frame = tb_frame + 2;
+		wait (tb_frame == xcap_frame);
+		l2l0 = u_core.l2_late;                             // (a switch may cut one line short)
+		wait (xcap == 2);
+		f = $fopen(l2x == 705 ? "out/f1_m705.ppm" : "out/f1_m706.ppm", "w");
+		$fwrite(f, "P3\n1024 768\n255\n");
+		for (i = 0; i < 1024 * 768; i = i + 1) $fwrite(f, "%0d %0d %0d\n", ximg[i][23:16], ximg[i][15:8], ximg[i][7:0]);
+		$fclose(f);
+		bad = 0;
+		for (yy4 = 0; yy4 < 768; yy4 = yy4 + 1)
+			for (xx4 = 0; xx4 < 1024; xx4 = xx4 + 1) begin
+				want = exp_l2x(xx4, yy4);
+				got = ximg[yy4 * 1024 + xx4];
+				if (got !== want) begin
+					if (bad < 5) $display("l2 1024 mismatch: x %0d y %0d got %h want %h", xx4, yy4, got, want);
+					bad = bad + 1;
+				end
+			end
+		$display("l2 1024: late layer lines %0d, late screen lines %0d, SDRAM overflow %0d, mode %0d", u_core.l2_late,
+			u_core.f_late, u_core.sd_overflow, u_core.mode);
+		if (u_sdram.errors || u_core.sd_overflow || u_core.f_late != 0 || u_core.l2_late != l2l0) osd_fail("SDRAM / late");
+		if (u_core.mode != 4'd13) osd_fail("mode not L2 1024");
+		if (bad) osd_fail("Layer 2 1024x768 picture"); else $display("l2 1024: all 1024x768 points right");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end

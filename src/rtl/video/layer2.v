@@ -11,10 +11,12 @@
 // palettes back to RRRGGGBB.
 // The mapped write takes the byte at the end of /WR (mw_end, ea, ed): the host ROM may drive the bus until the card
 // blocks it (rom_blk: zx_core drives BUS_NROMOE = 1 while /MREQ and /WR are low at #0000-#3FFF).
-// Memory: bank k at SDRAM {1, k[6:0], offset 13..0}. Every host line (at T 0) the line is fetched for the output
-// (one host line later, as the line buffer): a paper line of a shown layer = 32 bursts of 8 bytes, every byte
-// through the palette; the output buffer gets {transparent, R G B 4 bits} at {line[0], 0, x}; transparent: the
-// colour is #14, or outside the clip window; other lines (or the layer off) are filled transparent.
+// Memory: bank k at SDRAM {1, k[6:0], offset 13..0}. 720x576: every host line (at T 0) the line is fetched for the
+// output (one host line later, as the line buffer); 1024x768 (full): on every line request of the output (f_go,
+// paper line f_y into half f_half, with full1024). A paper line of a shown layer = 32 bursts of 8 bytes, every byte
+// through the palette; the output buffer gets {transparent, R G B 4 bits} at {half, 1, x} (through a small FIFO:
+// fb_rdy); transparent: the colour is #14, or outside the clip window; other lines (or the layer off) are filled
+// transparent.
 module layer2 #(
 	parameter PAPER_V = 80
 ) (
@@ -31,6 +33,11 @@ module layer2 #(
 	input  wire        t_tick,
 	input  wire [8:0]  hpos,
 	input  wire [8:0]  line,
+	input  wire        full,         // 1024x768: lines on the requests of the output
+	input  wire        f_go,
+	input  wire [7:0]  f_y,
+	input  wire        f_half,
+	input  wire        fb_rdy,       // the buffer FIFO takes 3 more writes
 	// SDRAM write of a mapped host write
 	output reg         sw = 1'b0,
 	output reg  [21:0] sw_addr = 22'd0,
@@ -45,6 +52,7 @@ module layer2 #(
 	output reg  [9:0]  fb_addr = 10'd0,
 	output reg  [12:0] fb_data = 13'd0,
 	output wire        shown,
+	output wire        vis_o,        // visible by the program (whatever en)
 	output reg  [15:0] late = 16'd0
 );
 
@@ -60,6 +68,7 @@ reg [1:0] ci = 2'd0;
 reg [3:0] poff = 4'd0;
 reg ph44 = 1'b0;
 assign shown = vis && en;
+assign vis_o = vis;
 assign wmap_on = wmap;
 
 // palette RAM: 2 x 256 x 9 ({R3 G3 B3}); written by NextReg or by the reset fill
@@ -127,8 +136,9 @@ end
 
 // ---------------------------------------------------------------- line fetch
 // y = line - PAPER_V; source line (y + scroll Y) mod 192 of the shown bank; source x s -> output x s - scroll X
-wire [8:0] yl = line - PAPER_V;
-wire paper_l = (line >= PAPER_V) && (line < PAPER_V + 192);
+wire [8:0] yl = full ? {1'b0, f_y} : line - PAPER_V;
+wire paper_l = full || ((line >= PAPER_V) && (line < PAPER_V + 192));
+wire lstart = full ? f_go : (t_tick && hpos == 9'd0);
 wire [8:0] yt = {1'b0, yl[7:0]} + {1'b0, nr17};
 wire [8:0] ys = (yt >= 9'd384) ? yt - 9'd384 : (yt >= 9'd192) ? yt - 9'd192 : yt;
 reg act = 1'b0, fill = 1'b0, half = 1'b0, yin = 1'b0;
@@ -150,9 +160,9 @@ wire cl_x = (dx1 >= cx1) && (dx1 <= cx2);
 always @(posedge clk) begin
 	fb_we <= 1'b0;
 	s1 <= 1'b0;
-	if (t_tick && hpos == 9'd0) begin
+	if (lstart) begin
 		if (act || fill) late <= late + 16'd1;
-		half <= line[0];
+		half <= full ? f_half : line[0];
 		yin <= (yl[7:0] >= cy1) && (yl[7:0] <= cy2);
 		ysrc <= ys[5:0];
 		lbank <= nr12 + {5'd0, ys[7:6]};
@@ -160,9 +170,11 @@ always @(posedge clk) begin
 		act <= shown && paper_l && init[9];
 		fill <= !(shown && paper_l && init[9]);
 	end else if (fill) begin
-		fb_we <= 1'b1; fb_addr <= {half, 1'b0, fx[7:0]}; fb_data <= 13'h1000;
+		if (fb_rdy) begin
+		fb_we <= 1'b1; fb_addr <= {half, 1'b1, fx[7:0]}; fb_data <= 13'h1000;
 		fx <= fx + 9'd1;
 		if (fx == 9'd255) fill <= 1'b0;
+		end
 	end else if (act) begin
 		// requests: the next burst when the 8 bytes of the last one are looked up
 		if (!busy_b && !b_rd && kq != 6'd32 && bn == 4'd0) begin
@@ -170,7 +182,7 @@ always @(posedge clk) begin
 		end else b_rd <= 1'b0;
 		if (b_done) begin
 			busy_b <= 1'b0; bq <= b_data; bn <= 4'd8; sx <= {kq[4:0], 3'd0}; kq <= kq + 6'd1;
-		end else if (bn != 4'd0) begin
+		end else if (bn != 4'd0 && fb_rdy) begin
 			// the palette read of bq[7:0] is under way this clock (prd next clock)
 			s1 <= 1'b1; s1x <= sx;
 			sx <= sx + 8'd1; bq <= {8'd0, bq[63:8]}; bn <= bn - 4'd1;
@@ -179,7 +191,7 @@ always @(posedge clk) begin
 	end
 	if (s1) begin
 		fb_we <= 1'b1;
-		fb_addr <= {half, 1'b0, dx1};
+		fb_addr <= {half, 1'b1, dx1};
 		fb_data <= {prd[8:1] == nr14 || !cl_x || !yin,
 			prd[8:6], prd[8], prd[5:3], prd[5], prd[2:0], prd[2]};
 	end

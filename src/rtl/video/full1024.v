@@ -1,10 +1,12 @@
 // 1024x768 output, clk_sys side: fetches one line of 512 points from the SDRAM shadow into one half of the 1024x768
 // line buffer, on a request from the output (toggle req_tg; req_y, req_x384, req_s held until the next request).
-// Modes (taken at the request): 16 colours (m16), 512x192 mono / colour / multicolour (m512, mono, mc). A cell =
-// 16 points = up to 4 bytes read (b0..b3), then 16 buffer writes:
+// Modes (taken at the request): 16 colours (m16), the standard screen (std: only for Layer 2 over it), 512x192 mono /
+// colour / multicolour (m512, mono, mc). A cell = 16 points (8 in 16C / standard) = up to 4 bytes read (b0..b3), then
+// the buffer writes:
 //   16C: b0 = C page 4 / 6 #0000, b1 = A page 5 / 7 #0000, b2 = D page 4 / 6 #2000, b3 = B page 5 / 7 #2000 (pixel
-//        address), shown in this order, a byte = two points (left D6 D2 D1 D0, right D7 D5 D4 D3 = I G R B), every
-//        point written twice (256 points -> 512)
+//        address), shown in this order, a byte = two points (left D6 D2 D1 D0, right D7 D5 D4 D3 = I G R B), 256
+//        points at {half, 0, x} (the other quarter of the half: Layer 2)
+//   standard: b0 = points #0000, b1 = attribute #1800 (8x8), 256 points at {half, 0, x}
 //   512: b0 = points #0000 (left 8), b1 = their attribute, b2 = points #2000 (right 8), b3 = their attribute;
 //        attribute: colour #1800 / #3800 + attribute address (8x8), multicolour page 4 / 6 #0000 / #2000 + pixel
 //        address (8x1); mono: no attributes, white (7) on black (0). FLASH swaps INK / PAPER (fl).
@@ -19,6 +21,7 @@ module full1024 (
 	input  wire        req_s,
 	input  wire        scr,
 	input  wire        m16,
+	input  wire        std,
 	input  wire        mono,
 	input  wire        mc,
 	input  wire        fl,           // FLASH phase (inverted points of FLASH cells)
@@ -27,6 +30,7 @@ module full1024 (
 	input  wire        sd_done,
 	input  wire [7:0]  sd_data,
 	output wire        busy,
+	output wire        go,           // a request came (pulse; req_y, req_half valid)
 	output reg  [15:0] late = 16'd0, // requests that came while a line was still being fetched
 	output wire [3:0]  pidx,         // palette read index
 	input  wire [11:0] prgb,
@@ -37,12 +41,13 @@ module full1024 (
 
 reg [2:0] tg_s = 3'd0;
 always @(posedge clk) tg_s <= {tg_s[1:0], req_tg};
-wire go = tg_s[2] != tg_s[1];
+assign go = tg_s[2] != tg_s[1];
 
 localparam S_IDLE = 2'd0, S_START = 2'd1, S_WAIT = 2'd2, S_PUT = 2'd3;
 reg [1:0] st = S_IDLE;
 reg [7:0] y = 8'd0;
-reg half = 1'b0, s = 1'b0, f16 = 1'b0, fmono = 1'b0, fmc = 1'b0;
+reg half = 1'b0, s = 1'b0, f16 = 1'b0, fstd = 1'b0, fmono = 1'b0, fmc = 1'b0;
+wire w256 = f16 || fstd;      // 256 points a line: every second point j written, once
 reg [4:0] col = 5'd0;
 reg [1:0] rk = 2'd0;          // byte being read
 reg [3:0] j = 4'd0;           // point being written
@@ -62,14 +67,16 @@ function [16:0] baddr(input [1:0] k);
 		default: baddr = fmc ? {1'b1, s, 1'b0, 1'b1, pix} : {1'b1, s, 1'b1, 4'b1110, att};
 	endcase
 endfunction
-wire [1:0] rk_next = (fmono && !f16) ? rk + 2'd2 : rk + 2'd1;   // mono: b0, b2 only
+wire [1:0] rk_next = fstd ? ((rk == 2'd0) ? 2'd1 : 2'd0) :       // standard: b0, b1
+                     (fmono && !f16) ? rk + 2'd2 : rk + 2'd1;   // mono: b0, b2 only
 
 // colour index of point j
 wire [7:0] cb = (j[3:2] == 2'd0) ? b0 : (j[3:2] == 2'd1) ? b1 : (j[3:2] == 2'd2) ? b2 : b3;
 wire [3:0] i16 = j[1] ? {cb[7], cb[5:3]} : {cb[6], cb[2:0]};
-wire [7:0] pb = j[3] ? b2 : b0;
-wire [7:0] ab = j[3] ? b3 : b1;
-wire pt = pb[3'd7 - j[2:0]] ^ (ab[7] & fl & !fmono);
+wire [7:0] pb = (j[3] && !fstd) ? b2 : b0;
+wire [7:0] ab = (j[3] && !fstd) ? b3 : b1;
+wire [2:0] pbit = fstd ? j[3:1] : j[2:0];
+wire pt = pb[3'd7 - pbit] ^ (ab[7] & fl & !fmono);
 wire [3:0] i512 = fmono ? (pt ? 4'd7 : 4'd0) : pt ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
 // one register stage: the index of point j, then the palette and the buffer write a clock later
 reg [3:0] pi_q = 4'd0;
@@ -85,7 +92,7 @@ always @(posedge clk) begin
 	case (st)
 		S_IDLE: if (go) begin
 			y <= req_y; half <= req_half; s <= req_x384 ? req_s : scr;
-			f16 <= m16; fmono <= mono; fmc <= mc;
+			f16 <= m16; fstd <= std && !m16; fmono <= mono && !std; fmc <= mc && !std;
 			col <= 5'd0;
 			st <= S_START;
 		end
@@ -107,9 +114,9 @@ always @(posedge clk) begin
 			end
 		end
 		default: begin                                   // S_PUT: point j
-			we1 <= 1'b1; a1 <= {half, col, j}; pi_q <= f16 ? i16 : i512;
-			j <= j + 4'd1;
-			if (j == 4'd15) begin
+			we1 <= 1'b1; a1 <= w256 ? {half, 1'b0, col, j[3:1]} : {half, col, j}; pi_q <= f16 ? i16 : i512;
+			j <= j + (w256 ? 4'd2 : 4'd1);
+			if (j[3:1] == 3'd7 && (w256 || j[0])) begin
 				col <= col + 5'd1;
 				st <= (col == 5'd31) ? S_IDLE : S_START;
 			end
