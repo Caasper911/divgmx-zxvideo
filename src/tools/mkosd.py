@@ -10,7 +10,7 @@ ROWS = [
     " DivGMX ZX video          setup ",
     "  Port #FF",
     "  16 colours",
-    "  1024x768",
+    "  No border",
     "  512x192",
     "  512x384",
     "  FlashColor",
