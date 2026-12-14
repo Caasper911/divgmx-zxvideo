@@ -8,7 +8,8 @@
 // Refresh: one AUTO REFRESH every REF_PERIOD clocks (8192 rows / 64 ms = 7.8 us; 400 x 18.5 ns = 7.4 us).
 module sdram_ctrl #(
 	parameter INIT_WAIT = 8192,      // ~150 us at 54 MHz (>= 100 us)
-	parameter REF_PERIOD = 400
+	parameter REF_PERIOD = 400,
+	parameter BURST = 1              // 0: a bl8 read is done as 8 single READs (ACT, READ with auto precharge each)
 ) (
 	input  wire        clk,
 	input  wire        req,          // toggle
@@ -105,7 +106,7 @@ always @(posedge clk) begin
 				st <= S_WAIT;
 			end else if (req != req_seen) begin
 				req_seen <= req;
-				op_we <= we; op_bl8 <= bl8 && !we; op_a <= addr; op_d <= wdata; ccnt <= 3'd0;
+				op_we <= we; op_bl8 <= bl8 && !we; op_a <= addr; op_d <= wdata; ccnt <= 3'd0; rcnt <= 3'd0;
 				cmd <= C_ACT;
 				a_n <= {1'b0, addr[21:10]};      // row
 				st <= S_RCD;
@@ -118,6 +119,12 @@ always @(posedge clk) begin
 				cmd <= C_WR; oe_n <= 1'b1; dq_n <= op_d;
 				ack <= ~ack;
 				cnt <= 14'd4;                    // tWR + tRP before the next ACT (tRC 66 ns from ACT)
+				st <= S_WAIT;
+			end else if (op_bl8 && !BURST) begin
+				cmd <= C_RD; a_n <= {3'b001, op_a[9:3], rcnt};
+				rd_pipe <= 3'b001;
+				rcnt <= rcnt + 3'd1;
+				cnt <= 14'd4;
 				st <= S_WAIT;
 			end else if (op_bl8) begin
 				cmd <= C_RD; a_n <= {3'b000, op_a[9:3], 3'd0};
@@ -137,7 +144,11 @@ always @(posedge clk) begin
 			rcnt <= rcnt + 3'd1;
 			if (rcnt == 3'd7) begin cnt <= 14'd4; st <= S_WAIT; end
 		end
-		S_WAIT: if (cnt == 14'd0) st <= S_IDLE; else cnt <= cnt - 14'd1;
+		S_WAIT: if (cnt == 14'd0) begin
+			if (op_bl8 && !BURST && rcnt != 3'd0) begin  // next single read of the 8
+				cmd <= C_ACT; a_n <= {1'b0, op_a[21:10]}; st <= S_RCD;
+			end else st <= S_IDLE;
+		end else cnt <= cnt - 14'd1;
 		default: st <= S_IDLE;
 	endcase
 end

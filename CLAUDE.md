@@ -11,9 +11,12 @@ host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 
 - Layout as karabas-go projects: `src/` = Quartus project (divgmx_zxvideo.qpf/.qsf/.sdc/.cof, Makefile),
   `src/rtl/` (Verilog), `src/sim/` (iverilog tests, `run_sim.sh`), `src/tools/`.
 - The card must never drive the bus unless a phase says so: BUF_DIR = 00, BUS_NROMOE = 0, BUS_NIORQGE = 0
-  (1 there blocks the host ROM / ports), BUS_NINT / NWAIT / NBUSRQ = 1. The one exception (�4�, user 2026-12-12):
+  (1 there blocks the host ROM / ports), BUS_NINT / NWAIT / NBUSRQ = 1. The one exception (Ф4в, user 2026-12-12):
   an IN of the ULA+ data port #FF3B with ULA+ on in the OSD gets the byte (BUS_D, BUF_DIR(1) = 1,
-  BUS_NIORQGE = 1, as divgmx_basic); MegaBuzz and its cards do not answer #FF3B (checked). The NMI button on the board pulls the
+  BUS_NIORQGE = 1, as divgmx_basic); MegaBuzz and its cards do not answer #FF3B (checked). Second exception (Ф4л,
+  user 2026-12-14): BUS_NROMOE = 1 while /MREQ and /WR are low at #0000-#3FFF with the Layer 2 write mapping on
+  (#123B D0) and Layer 2 on in the OSD: the user's Pentagon ROM drives the bus in writes too; Layer 2 must also work
+  with /BUSRQ copiers (doomzx: /WR low 1 T at 3.5 MHz). The NMI button on the board pulls the
   host NMI: not usable as a card key.
 - Host time comes from BUS_CLK (PIN_49) counted in clk_sys (108 MHz), frame position reset by /INT; the renderer
   works per host T state like the ULA (border effects, multicolour), the HDMI output lags one host line.

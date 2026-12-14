@@ -11,7 +11,8 @@ module zx_core #(
 	parameter FETCH_LEAD = 3,
 	parameter SDRAM_INIT = 8192,   // power-up wait of the SDRAM in 54 MHz clocks (shorter in simulation)
 	parameter MS = 108000,         // clk_sys clocks a millisecond for the OSD timers (shorter in simulation)
-	parameter FULL_FR = 8          // 16C 1024x768 switches after this many frames in a row
+	parameter FULL_FR = 8,         // 16C 1024x768 switches after this many frames in a row
+	parameter SD_BURST = 1         // Layer 2 reads: 1 = SDRAM bursts of 8 READs, 0 = 8 single READs
 ) (
 	input  wire        clk_sys,      // 108 MHz
 	input  wire        clk_pix,      // 27 MHz (54 MHz while full), same PLL
@@ -26,8 +27,10 @@ module zx_core #(
 	input  wire        bus_nrd,
 	input  wire        bus_nm1,
 	input  wire        bus_nreset,
-	// the only bus output: ULA+ data port #FF3B read (the top drives BUS_D, BUF_DIR(1), BUS_NIORQGE while ul_oe)
+	// the only bus outputs: ULA+ data port #FF3B read (the top drives BUS_D, BUF_DIR(1), BUS_NIORQGE while ul_oe)
 	output wire        ul_oe,
+	// and the host ROM block (BUS_NROMOE = 1) in a write into #0000-#3FFF with the Layer 2 write mapping on
+	output wire        rom_blk,
 	output reg  [7:0]  ul_dout = 8'hFF,
 	// configuration flash (settings)
 	output wire        spi_clk,
@@ -76,9 +79,9 @@ wire [7:0] up_d, up_reg, up_mode, up_last, up_q3;
 wire kb_we;
 wire [7:0] kb_rows;
 wire [4:0] kb_d;
-wire mw_we, io_we;
-wire [15:0] w_a;
-wire [7:0] w_d;
+wire mw_we, io_we, mw_end;
+wire [15:0] w_a, we_a;
+wire [7:0] w_d, we_d;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
 	.bus_nwr(bus_nwr), .bus_nrd(bus_nrd), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
 	.kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
@@ -86,7 +89,8 @@ zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nm
 	.up_last(up_last),
 	.vram_we(vram_we), .vram_addr(vram_waddr), .vram_d(vram_wd), .border(border), .border_bri(border_bri), .p7ffd(p7ffd), .pff(pff),
 	.peff7(peff7), .dos(dos), .host_reset(host_reset), .pal_we(pal_we), .pal_d(pal_d),
-	.sh_we(sh_we), .sh_addr(sh_addr), .mw_we(mw_we), .io_we(io_we), .w_a(w_a), .w_d(w_d));
+	.sh_we(sh_we), .sh_addr(sh_addr), .mw_we(mw_we), .io_we(io_we), .w_a(w_a), .w_d(w_d),
+	.mw_end(mw_end), .we_a(we_a), .we_d(we_d));
 
 // OSD menu and the settings
 wire osd_on, ld_done, ld_ok, sv_start, sv_busy, sv_done, sv_ok;
@@ -155,7 +159,7 @@ sdram_port u_sdp (.clk(clk_sys), .ready(sd_ready), .wr(sh_we), .wr_addr({5'd0, s
 	.rd(sd_rd), .rd_addr({5'd0, sd_raddr}), .rd_done(sd_done), .rd_data(sd_rdata), .overflow(sd_overflow),
 	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
 	.req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack), .rdata(sd_q), .rdata64(sd_q64));
-sdram_ctrl #(.INIT_WAIT(SDRAM_INIT)) u_sdc (.clk(clk_sdr), .req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack),
+sdram_ctrl #(.INIT_WAIT(SDRAM_INIT), .BURST(SD_BURST)) u_sdc (.clk(clk_sdr), .req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack),
 	.rdata(sd_q), .rdata64(sd_q64), .ready(sd_ready), .dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm),
 	.dram_nras(dram_nras), .dram_ncas(dram_ncas), .dram_nwe(dram_nwe));
 
@@ -218,8 +222,9 @@ wire l2_fb_we;
 wire [9:0] l2_fb_addr;
 wire [12:0] l2_fb_data;
 wire [15:0] l2_late;
-layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !full && !set[23]), .io_we(io_we), .mw_we(mw_we),
-	.wa(w_a), .wd(w_d), .t_tick(t_tick), .hpos(hpos), .line(line),
+wire l2_wmap;
+layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !full && !set[23]), .io_we(io_we), .mw_end(mw_end),
+	.ea(we_a), .ed(we_d), .wa(w_a), .wd(w_d), .wmap_on(l2_wmap), .t_tick(t_tick), .hpos(hpos), .line(line),
 	.sw(l2_sw), .sw_addr(l2_sw_addr), .sw_data(l2_sw_data),
 	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
 	.fb_we(l2_fb_we), .fb_addr(l2_fb_addr), .fb_data(l2_fb_data), .shown(l2_shown), .late(l2_late));
@@ -232,6 +237,10 @@ zx_ulapal u_ulapal (.clk(clk_sys), .we(up_we), .widx(up_idx), .wd(up_d),
 always @(posedge clk_sys)
 	ul_dout <= (up_reg[7:6] == 2'b00) ? up_q3 : (up_reg == 8'h40) ? up_mode : up_last;
 assign ul_oe = !set[16] && !bus_niorq && !bus_nrd && bus_nm1 && bus_a == 16'hFF3B;
+// Layer 2 write mapping: the host ROM of the Pentagon drives the bus in writes into #0000-#3FFF too; blocked while
+// /MREQ and /WR are low there (straight from the pins: a write of a /BUSRQ copier keeps /WR low for 1 T only),
+// only with the mapping on and Layer 2 on in the OSD; the byte is taken at the end of /WR
+assign rom_blk = l2_wmap && !set[23] && !bus_nmreq && !bus_nwr && bus_a[15:14] == 2'b00;
 
 // genlock event: host line 33 + shift Y, T 0 (line 32 + shift Y is complete in the line buffer); 16C 1024x768:
 // host line FULL_EV (the output paper, 768 lines = 284 host lines, ends before the next INT)

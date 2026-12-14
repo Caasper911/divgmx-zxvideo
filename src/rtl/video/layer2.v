@@ -9,6 +9,8 @@
 // others ignored), D2 Layer 2 palette shown, D7 no index increment; #69 D7 = visible (as #123B D1); #70 D3..D0
 // palette offset (added to the high nibble; the resolution bits are ignored: 256x192 only). /RESET: defaults, the
 // palettes back to RRRGGGBB.
+// The mapped write takes the byte at the end of /WR (mw_end, ea, ed): the host ROM may drive the bus until the card
+// blocks it (rom_blk: zx_core drives BUS_NROMOE = 1 while /MREQ and /WR are low at #0000-#3FFF).
 // Memory: bank k at SDRAM {1, k[6:0], offset 13..0}. Every host line (at T 0) the line is fetched for the output
 // (one host line later, as the line buffer): a paper line of a shown layer = 32 bursts of 8 bytes, every byte
 // through the palette; the output buffer gets {transparent, R G B 4 bits} at {line[0], 0, x}; transparent: the
@@ -20,9 +22,12 @@ module layer2 #(
 	input  wire        rst,          // host /RESET
 	input  wire        en,           // OSD on, not 1024x768, host locked
 	input  wire        io_we,        // OUT (pulse), address wa, data wd
-	input  wire        mw_we,        // memory write (pulse)
+	input  wire        mw_end,       // memory write ended (pulse), address ea, data ed
+	input  wire [15:0] ea,
+	input  wire [7:0]  ed,
 	input  wire [15:0] wa,
 	input  wire [7:0]  wd,
+	output wire        wmap_on,      // write mapping on (the ROM block may be used)
 	input  wire        t_tick,
 	input  wire [8:0]  hpos,
 	input  wire [8:0]  line,
@@ -55,6 +60,7 @@ reg [1:0] ci = 2'd0;
 reg [3:0] poff = 4'd0;
 reg ph44 = 1'b0;
 assign shown = vis && en;
+assign wmap_on = wmap;
 
 // palette RAM: 2 x 256 x 9 ({R3 G3 B3}); written by NextReg or by the reset fill
 reg [8:0] pal [0:511];
@@ -64,8 +70,8 @@ reg [9:0] init = 10'd0;                       // init[9] = 0: filling entry init
 always @(posedge clk) if (pw) pal[pw_a] <= pw_d;
 
 wire pal_sel_ok = (nr43[6:4] == 3'b001) || (nr43[6:4] == 3'b101);
-wire [1:0] ms = (seg == 2'd3) ? wa[15:14] : seg;
-wire map_hit = wmap && ((seg == 2'd3) ? (wa[15:14] != 2'd3) : (wa[15:14] == 2'd0));
+wire [1:0] ms = (seg == 2'd3) ? ea[15:14] : seg;
+wire map_hit = wmap && ((seg == 2'd3) ? (ea[15:14] != 2'd3) : (ea[15:14] == 2'd0));
 wire [6:0] mbank = (shadow ? nr13 : nr12) + {4'd0, boff} + {5'd0, ms};
 
 always @(posedge clk) begin
@@ -79,8 +85,8 @@ always @(posedge clk) begin
 	end else if (!init[9]) begin
 		pw <= 1'b1; pw_a <= init[8:0]; pw_d <= {init[7:0], init[1] | init[0]};
 		init <= init + 10'd1;
-	end else if (mw_we) begin
-		if (map_hit) begin sw <= 1'b1; sw_addr <= {1'b1, mbank, wa[13:0]}; sw_data <= wd; end
+	end else if (mw_end) begin
+		if (map_hit) begin sw <= 1'b1; sw_addr <= {1'b1, mbank, ea[13:0]}; sw_data <= ed; end
 	end else if (io_we) begin
 		if (wa == 16'h123B) begin
 			if (wd[4]) boff <= wd[2:0];

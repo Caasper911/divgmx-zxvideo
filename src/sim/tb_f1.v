@@ -62,6 +62,16 @@ task mem_write(input [15:0] a, input [7:0] d);
 	end
 endtask
 
+// a write of a /BUSRQ copier (doomzx fast mode): address and data at the CLK rise, /MREQ and /WR low at its fall,
+// high at the next fall (/WR low 1 T)
+task mem_write_fast(input [15:0] a, input [7:0] d);
+	begin
+		tick; A = a; D = d;
+		@(negedge bus_clk); nmreq = 0; nwr = 0;
+		@(negedge bus_clk); nmreq = 1; nwr = 1;
+	end
+endtask
+
 task m1_fetch(input [15:0] a);
 	begin
 		tick; A = a; nm1 = 0;              // T1
@@ -262,6 +272,19 @@ initial begin
 	io_write(16'h00FE, 8'd5);
 end
 
+// ---------------------------------------------------------------- the host ROM (as the Pentagon of the user)
+// selected by /MREQ at #0000-#3FFF whatever /RD: in a write it fights the Z80 on the bus (the card sees garbage)
+// until the card blocks it (BUS_NROMOE = 1, the ROM lets go ~60 ns later)
+wire rom_blk_d;
+assign #60 rom_blk_d = u_core.rom_blk;
+wire rom_drv = !nmreq && A[15:14] == 2'b00 && !rom_blk_d;
+wire [7:0] Dbus = rom_drv ? (D & (8'h96 ^ A[7:0])) : D;
+integer rom_blk_n = 0, rom_blk_bad = 0;
+always @(posedge clk_sys) if (u_core.rom_blk) begin
+	rom_blk_n = rom_blk_n + 1;
+	if (nmreq || nwr || A[15:14] != 2'b00) rom_blk_bad = rom_blk_bad + 1;
+end
+
 // ---------------------------------------------------------------- the card
 wire [7:0] r, g, b;
 wire hs, vs, de, locked;
@@ -277,7 +300,7 @@ spi_flash_model u_flash (.sck(spi_clk), .ncs(spi_ncs), .mosi(spi_mosi), .miso(sp
 zx_core #(.SDRAM_INIT(800), .MS(2160), .FULL_FR(1)) u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_sdr(clk_sdr),
 	.dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm), .dram_nras(dram_nras),
 	.dram_ncas(dram_ncas), .dram_nwe(dram_nwe), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
-	.bus_a(A), .bus_d(D), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nrd(nrd), .bus_nm1(nm1),
+	.bus_a(A), .bus_d(Dbus), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nrd(nrd), .bus_nm1(nm1),
 	.bus_nreset(nreset), .spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(spi_miso), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
 	.dbg_h(vh), .dbg_v(vv), .dbg_locked(locked));
 
@@ -862,7 +885,8 @@ initial if (!$test$plusargs("lock")) begin #200_000_000; $display("FAIL: timeout
 // Over the mode 0 screen (palette on): Layer 2 written through #123B into the shadow bank #13 = 9 (thirds 0, 1 by
 // D7..D6, the third one by the bank offset D4 = 1, D2..D0 = 2), shown from #12 = 9 by #69 D7; palette: entries 0..15
 // of the first Layer 2 palette by #41 (entry 5 = #E3: transparent), entry 16 by #44, 4 writes into the second
-// palette (not shown); scroll X 5, Y 7; clip x 16..239, y 8..183. Every paper point checked: Layer 2 colour, or the
+// palette (not shown); scroll X 5, Y 7; third 1 written by fast (1 T /WR) cycles; a host ROM model fights on the bus
+// in every write into #0000-#3FFF until the card's ROM block (checked: only in mapped writes); clip x 16..239, y 8..183. Every paper point checked: Layer 2 colour, or the
 // ULA point where transparent (colour #E3 or outside the clip). The layer writes go through the shadow FIFO (no
 // overflow), the fetch is never late.
 reg [7:0] l2m [0:49151];
@@ -885,8 +909,8 @@ task l2_run;
 		l2_t0 = tb_frame;
 		io_write(16'h123B, 8'h09);                         // write map, shadow, third 0
 		for (i = 0; i < 16384; i = i + 1) mem_write(i, l2m[i]);
-		io_write(16'h123B, 8'h49);                         // third 1
-		for (i = 0; i < 16384; i = i + 1) mem_write(i, l2m[16384 + i]);
+		io_write(16'h123B, 8'h49);                         // third 1: written as a /BUSRQ copier does (/WR 1 T)
+		for (i = 0; i < 16384; i = i + 1) mem_write_fast(i, l2m[16384 + i]);
 		io_write(16'h123B, 8'h09); io_write(16'h123B, 8'h12);   // third 0 + offset 2
 		for (i = 0; i < 16384; i = i + 1) mem_write(i, l2m[32768 + i]);
 		io_write(16'h123B, 8'h10); io_write(16'h123B, 8'h00);   // offset 0, mapping off
@@ -930,6 +954,8 @@ task l2_run;
 		if (u_core.l2_late != 0) osd_fail("Layer 2 fetch late");
 		if (u_core.sd_overflow) osd_fail("SDRAM write FIFO overflow");
 		if (u_core.mode != 4'd12) osd_fail("mode not Layer 2");
+		$display("l2: ROM block on %0d clocks, %0d of them outside a mapped write", rom_blk_n, rom_blk_bad);
+		if (rom_blk_bad != 0 || rom_blk_n == 0) osd_fail("ROM block");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end

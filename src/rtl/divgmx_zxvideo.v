@@ -63,7 +63,8 @@ assign BUF_DIR     = {ul_oe, 1'b0};   // 0 = towards the FPGA (both 74ALVC164245
 assign BUS_NINT    = 1'b1;    // open drain (74LVC2G07): 1 = released
 assign BUS_NWAIT   = 1'b1;
 assign BUS_NBUSRQ  = 1'b1;
-assign BUS_NROMOE  = 1'b0;    // transistor off: host ROM enabled
+wire rom_blk;
+assign BUS_NROMOE  = rom_blk; // 0: transistor off, host ROM enabled; 1 only in a Layer 2 mapped write (zx_core)
 assign BUS_NIORQGE = ul_oe;   // 0 = transistor off: host ports enabled
 
 assign SD_NCS = 1'b1;
@@ -115,7 +116,7 @@ zx_core u_core (
 	.dram_dq(DRAM_DQ), .dram_a(DRAM_A), .dram_ba(DRAM_BA), .dram_dqm(DRAM_DQM), .dram_nras(DRAM_NRAS),
 	.dram_ncas(DRAM_NCAS), .dram_nwe(DRAM_NWE),
 	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
-	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET), .ul_oe(ul_oe), .ul_dout(ul_dout),
+	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET), .ul_oe(ul_oe), .ul_dout(ul_dout), .rom_blk(rom_blk),
 	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(DATA0),
 	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .full(full), .dbg_h(), .dbg_v(), .dbg_locked()
 );

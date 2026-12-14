@@ -14,7 +14,10 @@
 // up_mode, up_last give the byte).
 // TR-DOS (as the Pentagon): on by an M1 fetch from #3Dxx with ROM 48 (#7FFD D4), off by an M1 fetch from #4000+.
 // Every RAM write (#4000-#FFFF) also goes out as a shadow write {page, offset} for the SDRAM.
-// Every memory write (mw_we) and OUT (io_we) also goes out raw: address w_a, data w_d (Layer 2).
+// Every memory write (mw_we) and OUT (io_we) also goes out raw: address w_a, data w_d. A memory write goes out once
+// more when /WR ends (mw_end, address we_a, data we_d = the bus one sample before /WR went up): Layer 2 takes that
+// byte (on the Pentagon of the user the host ROM drives the bus in writes into #0000-#3FFF too, until the card
+// blocks it by BUS_NROMOE, which comes only with /WR).
 module zx_sniff #(
 	parameter FILT = 4
 ) (
@@ -61,7 +64,10 @@ module zx_sniff #(
 	output reg         mw_we = 1'b0,
 	output reg         io_we = 1'b0,
 	output reg  [15:0] w_a = 16'd0,
-	output reg  [7:0]  w_d = 8'd0
+	output reg  [7:0]  w_d = 8'd0,
+	output reg         mw_end = 1'b0,
+	output reg  [15:0] we_a = 16'd0,
+	output reg  [7:0]  we_d = 8'd0
 );
 
 reg [15:0] a1, a2;
@@ -87,6 +93,18 @@ always @(posedge clk) begin
 		wr_cnt <= 4'd0;
 end
 wire strobe = (wr_cnt == FILT);
+// end of a memory write: the data of the last sample with /WR low
+reg mw_on = 1'b0;
+reg [7:0] d_last = 8'd0;
+always @(posedge clk) begin
+	mw_end <= 1'b0;
+	if (wr && mreq) begin
+		d_last <= d2;
+		if (wr_cnt == FILT) begin mw_on <= 1'b1; we_a <= a2; end
+	end else if (mw_on) begin
+		mw_on <= 1'b0; mw_end <= 1'b1; we_d <= d_last;
+	end
+end
 
 // IN cycle: data of the host (the keyboard of the Pentagon) taken on every sample while /IORQ and /RD are low,
 // handed out when the cycle ends
