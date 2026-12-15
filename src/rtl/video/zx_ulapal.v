@@ -1,10 +1,12 @@
 // ULA+ palette: 64 entries of G3 R3 B2 (clk_sys). Write by entry number; two combinational reads (noflic) give
 // 12-bit {R, G, B} levels 0..15: a 3-bit level x -> {x, x[2]}; blue B1 B0 -> 3 bits {B1, B0, B1 | B0} (as the
-// spec), then the same. All entries black at power-up (programs write the palette before turning it on).
+// spec), then the same. Power-up and host /RESET fill all entries with the standard colours (64 clocks): entry
+// {FLASH, BRIGHT, paper, colour}, normal G R = 5 B = 2, bright 7 7 3.
 // The host read back (q3, #FF3B) comes from its own copy with a registered read, so that it is a block RAM too
 // (a third combinational read made Quartus build the whole palette from registers, ~600 LE).
 module zx_ulapal (
 	input  wire        clk,
+	input  wire        rst,          // host /RESET
 	input  wire        we,
 	input  wire [5:0]  widx,
 	input  wire [7:0]  wd,
@@ -20,9 +22,26 @@ reg [7:0] pal [0:63];
 reg [7:0] pal3 [0:63];
 integer i;
 initial for (i = 0; i < 64; i = i + 1) begin pal[i] = 8'd0; pal3[i] = 8'd0; end
-always @(posedge clk) if (we) pal[widx] <= wd;
+// the standard entry: colour i[2:0] (G R B bits 2 1 0), bright i[4]
+function [7:0] std_e(input [5:0] i);
+	begin
+		std_e = {i[2] ? (i[4] ? 3'd7 : 3'd5) : 3'd0, i[1] ? (i[4] ? 3'd7 : 3'd5) : 3'd0,
+		         i[0] ? (i[4] ? 2'd3 : 2'd2) : 2'd0};
+	end
+endfunction
+
+reg [6:0] init = 7'd0;                        // init[6] = 0: filling entry init[5:0]
 always @(posedge clk) begin
-	if (we) pal3[widx] <= wd;
+	if (rst) init <= 7'd0;
+	else if (!init[6]) init <= init + 7'd1;
+end
+wire       pwe = !init[6] || we;
+wire [5:0] pwa = init[6] ? widx : init[5:0];
+wire [7:0] pwd = init[6] ? wd : std_e(init[5:0]);
+
+always @(posedge clk) if (pwe) pal[pwa] <= pwd;
+always @(posedge clk) begin
+	if (pwe) pal3[pwa] <= pwd;
 	q3 <= pal3[ridx3];
 end
 

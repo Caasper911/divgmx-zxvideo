@@ -244,7 +244,7 @@ layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !set[23] && !(full &
 	.sw(l2_sw), .sw_addr(l2_sw_addr), .sw_data(l2_sw_data),
 	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
 	.fb_we(l2_fb_we), .fb_addr(l2_fb_addr), .fb_data(l2_fb_data), .shown(l2_shown), .late(l2_late));
-zx_ulapal u_ulapal (.clk(clk_sys), .we(up_we), .widx(up_idx), .wd(up_d),
+zx_ulapal u_ulapal (.clk(clk_sys), .rst(host_reset), .we(up_we), .widx(up_idx), .wd(up_d),
 	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2), .ridx3(up_reg[5:0]), .q3(up_q3));
 
 // ULA+ read back (#FF3B): the selected palette entry / the mode byte / the last data byte; answered only with

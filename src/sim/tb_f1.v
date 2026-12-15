@@ -663,8 +663,26 @@ task ul_read(input [7:0] want8);
 endtask
 reg ul_bad_oe = 0;
 always @(posedge clk_sys) if (u_core.ul_oe && A != 16'hFF3B) ul_bad_oe = 1;
+// the 64 ULA+ entries must hold the standard colours (power-up / host /RESET fill)
+task ul_std_check(input [8*16-1:0] when);
+	integer k, e;
+	reg [7:0] w;
+	begin
+		e = 0;
+		for (k = 0; k < 64; k = k + 1) begin
+			w = {k[2] ? (k[4] ? 3'd7 : 3'd5) : 3'd0, k[1] ? (k[4] ? 3'd7 : 3'd5) : 3'd0, k[0] ? (k[4] ? 2'd3 : 2'd2) : 2'd0};
+			if (u_core.u_ulapal.pal[k] !== w || u_core.u_ulapal.pal3[k] !== w) begin
+				if (e < 3) $display("ula+ %0s: entry %0d = %h / %h, want %h", when, k, u_core.u_ulapal.pal[k], u_core.u_ulapal.pal3[k], w);
+				e = e + 1;
+			end
+		end
+		if (e) osd_fail("ULA+ standard palette"); else $display("ula+: standard palette after %0s", when);
+	end
+endtask
+
 task ul_run;
 	begin
+		ul_std_check("power-up");
 		for (i = 16'h1800; i < 16'h1B00; i = i + 1)
 			if ((i >> 5) & 1) begin m5[i] = m5[i] | 8'h80; mem_write(16'h4000 + i, m5[i]); end
 		for (i = 0; i < 64; i = i + 1) begin
@@ -696,6 +714,9 @@ task ul_run;
 		got = img[2 * (40 - 32) * 720 + 10];
 		if (got !== ul_rgb(6'd15)) begin bad = bad + 1; $display("ula+ border: got %h want %h", got, ul_rgb(6'd15)); end
 		if (bad) osd_fail("ULA+ picture"); else $display("ula+: all paper points and the border right");
+		nreset = 0; repeat (200) @(posedge clk_sys); nreset = 1; repeat (200) @(posedge clk_sys);
+		ul_std_check("/RESET");
+		if (u_core.ulap) osd_fail("ULA+ still on after /RESET");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end
