@@ -1,4 +1,5 @@
-// ULA+ palette: 64 entries of G3 R3 B2 (clk_sys). Write by entry number; two combinational reads (noflic) give
+// ULA+ palette: 64 entries of G3 R3 B2 (clk_sys). Write by entry number; two registered reads (the colour the
+// clock after the index; block RAM: Quartus does not always pack the index register of combinational reads) give
 // 12-bit {R, G, B} levels 0..15: a 3-bit level x -> {x, x[2]}; blue B1 B0 -> 3 bits {B1, B0, B1 | B0} (as the
 // spec), then the same. Power-up and host /RESET fill all entries with the standard colours (64 clocks): entry
 // {FLASH, BRIGHT, paper, colour}, normal G R = 5 B = 2, bright 7 7 3.
@@ -53,7 +54,9 @@ function [11:0] lv(input [7:0] p);
 	end
 endfunction
 
-assign rgb = lv(pal[ridx]);
-assign rgb2 = lv(pal[ridx2]);
+reg [7:0] e1 = 8'd0, e2 = 8'd0;
+always @(posedge clk) begin e1 <= pal[ridx]; e2 <= pal[ridx2]; end
+assign rgb = lv(e1);
+assign rgb2 = lv(e2);
 
 endmodule

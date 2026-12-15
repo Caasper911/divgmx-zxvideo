@@ -12,7 +12,8 @@ module zx_core #(
 	parameter SDRAM_INIT = 8192,   // power-up wait of the SDRAM in 54 MHz clocks (shorter in simulation)
 	parameter MS = 108000,         // clk_sys clocks a millisecond for the OSD timers (shorter in simulation)
 	parameter FULL_FR = 8,         // 16C 1024x768 switches after this many frames in a row
-	parameter SD_BURST = 1         // Layer 2 reads: 1 = SDRAM bursts of 8 READs, 0 = 8 single READs
+	parameter SD_BURST = 1,        // Layer 2 reads: 1 = SDRAM bursts of 8 READs, 0 = 8 single READs
+	parameter NF_OFF = 25          // noflic Auto: off after this many frames without flicker (shorter in simulation)
 ) (
 	input  wire        clk_sys,      // 108 MHz
 	input  wire        clk_pix,      // 27 MHz (54 MHz while full), same PLL
@@ -95,7 +96,7 @@ zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nm
 // OSD menu and the settings
 wire osd_on, ld_done, ld_ok, sv_start, sv_busy, sv_done, sv_ok;
 wire [3:0] sel;
-wire [23:0] set, ld_set;
+wire [31:0] set, ld_set;
 wire [1:0] sv_st;
 osd_menu #(.MS(MS)) u_menu (.clk(clk_sys), .kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
 	.ld_done(ld_done), .ld_ok(ld_ok), .ld_set(ld_set), .sv_start(sv_start), .sv_busy(sv_busy), .sv_done(sv_done),
@@ -106,7 +107,7 @@ osd_flash #(.MS(MS)) u_flash (.clk(clk_sys), .ld_done(ld_done), .ld_ok(ld_ok), .
 wire opt_pal = (set[1:0] == 2'd0);
 wire opt_timex = (set[1:0] == 2'd1);
 wire opt_m16 = set[2];
-wire opt_nofl = !set[15];
+wire [1:0] nf_mode = set[15] ? 2'd2 : set[24] ? 2'd1 : 2'd0;   // noflic: 0 Auto, 1 On, 2 Off
 wire ulap = ulap_on && !set[16];         // ULA+ palette in use
 wire opt_512 = (set[18:17] != 2'd2);     // 512x192 allowed (0 colour, 1 mono, 2 off)
 wire m512 = opt_512 && peff7[1] && !(opt_m16 && peff7[0]);
@@ -123,12 +124,15 @@ wire m16_on = opt_m16 && peff7[0];
 // 720x576); 3 all: always (Timex / multicolour / the paper of 384x304 drawn too; no border, ULA+, noflic,
 // FlashColor). Layer 2 is not shown over 512x192 on 1024x768 (512 points + the layer do not fit a buffer half).
 wire l2_vis_r;
-wire nofl_on;
+wire fm_on;
 wire [7:0] tx = opt_timex ? pff : 8'd0;
 wire g256 = !m16_on && !m512;                            // a 256-point ULA mode (not 16C, not 512)
 wire f_scr1 = m384 ? !mc8 : (!mc8 && !tx[2] && !tx[1] && tx[0]);
 wire f_hic = m384 ? mc8 : (mc8 || (!tx[2] && tx[1]));
 wire f_hires = g256 && !m384 && !mc8 && tx[2];
+// noflic in effect: on (detected / forced) with a mixable mode (standard screen, Timex screen 1 / hicolour,
+// multicolour 8x1; not ULA+, hires, 16C, 512, 384x304)
+wire nofl_on = fm_on && !ulap && g256 && !m384 && !f_hires;
 wire zx_ok = !g256 || !(m384 || mc8 || tx[2:0] != 3'd0 || ulap || nofl_on);
 wire full_want = locked && (set[21:20] == 2'd3 || (set[21:20] == 2'd1 && m16_on) || (set[21:20] == 2'd2 && zx_ok));
 wire full_x384 = set[22] && m512 && !m16_on;
@@ -166,12 +170,16 @@ assign sd_raddr = f_busy ? f_sd_addr : r_sd_addr;
 wire [7:0] sd_rdata, sd_wdata, sd_q;
 wire [15:0] sd_late;
 wire sd_overflow;
+wire fm_crd, fm_cwe, fm_cdone;
+wire [21:0] fm_caddr;
+wire [63:0] fm_cwdata, sd_wd64;
 sdram_port u_sdp (.clk(clk_sys), .ready(sd_ready), .wr(sh_we), .wr_addr({5'd0, sh_addr}), .wr_data(vram_wd),
 	.wr2(l2_sw), .wr2_addr(l2_sw_addr), .wr2_data(l2_sw_data),
 	.rd(sd_rd), .rd_addr({5'd0, sd_raddr}), .rd_done(sd_done), .rd_data(sd_rdata), .overflow(sd_overflow),
 	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
-	.req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack), .rdata(sd_q), .rdata64(sd_q64));
-sdram_ctrl #(.INIT_WAIT(SDRAM_INIT), .BURST(SD_BURST)) u_sdc (.clk(clk_sdr), .req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .ack(sd_ack),
+	.c_rd(fm_crd), .c_we(fm_cwe), .c_addr(fm_caddr), .c_wdata(fm_cwdata), .c_done(fm_cdone),
+	.req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .wdata64(sd_wd64), .ack(sd_ack), .rdata(sd_q), .rdata64(sd_q64));
+sdram_ctrl #(.INIT_WAIT(SDRAM_INIT), .BURST(SD_BURST)) u_sdc (.clk(clk_sdr), .req(sd_req), .we(sd_we), .bl8(sd_bl8), .addr(sd_addr), .wdata(sd_wdata), .wdata64(sd_wd64), .ack(sd_ack),
 	.rdata(sd_q), .rdata64(sd_q64), .ready(sd_ready), .dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm),
 	.dram_nras(dram_nras), .dram_ncas(dram_ncas), .dram_nwe(dram_nwe));
 
@@ -182,7 +190,6 @@ wire [10:0] lb_waddr;
 wire [12:0] lb_wd;
 wire [3:0] idx_out;
 wire [11:0] pc1, pc2, uc1, uc2;
-wire [11:0] lb_c1 = ulap ? uc1 : pc1, lb_c2 = ulap ? uc2 : pc2;
 // the line buffer keeps the two colours of a point (equal without noflic / 512x384); the output sums them per
 // channel (levels 0..30) or, in 512x384, shows the first on the first output line and the second on the second.
 // A FlashColor point (lb_wd[12]): S = (INK + 3 PAPER) / 2 on the 0..30 scale, kept as floor(S / 2), ceil(S / 2)
@@ -196,19 +203,35 @@ function [7:0] cmix(input [3:0] a, input [3:0] b);   // {floor(S / 2), ceil(S / 
 		cmix = {s[4:1], s[4:1] + {3'd0, s[0]}};
 	end
 endfunction
-// one pipeline stage after the palette reads (108 MHz): the line buffer write follows one clock later
+// two pipeline stages after the palette reads (108 MHz): the line buffer write follows two clocks later
 reg lb_we1 = 1'b0, mix1 = 1'b0;
 reg [10:0] lb_waddr1 = 11'd0;
 reg [11:0] c1q = 12'd0, c2q = 12'd0;
+reg ulq = 1'b0;
+// the ULA+ palette is read synchronously (its own output register, the same clock as c1q / c2q)
+wire [11:0] c1v = ulq ? uc1 : c1q, c2v = ulq ? uc2 : c2q;
+reg lb_we2 = 1'b0, mix2 = 1'b0;
+reg [10:0] lb_waddr2 = 11'd0;
+reg [11:0] c1r = 12'd0, c2r = 12'd0;
 always @(posedge clk_sys) begin
-	lb_we1 <= lb_we; lb_waddr1 <= lb_waddr; c1q <= lb_c1; c2q <= lb_c2; mix1 <= lb_wd[12];
+	lb_we1 <= lb_we; lb_waddr1 <= lb_waddr; c1q <= pc1; c2q <= pc2; ulq <= ulap; mix1 <= lb_wd[12];
+	lb_we2 <= lb_we1; lb_waddr2 <= lb_waddr1; c1r <= c1v; c2r <= c2v; mix2 <= mix1;
 end
-wire [7:0] mx_r = cmix(c1q[11:8], c2q[11:8]), mx_g = cmix(c1q[7:4], c2q[7:4]), mx_b = cmix(c1q[3:0], c2q[3:0]);
-wire [23:0] lb_rgb = mix1 ? {mx_r[7:4], mx_g[7:4], mx_b[7:4], mx_r[3:0], mx_g[3:0], mx_b[3:0]} : {c1q, c2q};
+wire [7:0] mx_r = cmix(c1r[11:8], c2r[11:8]), mx_g = cmix(c1r[7:4], c2r[7:4]), mx_b = cmix(c1r[3:0], c2r[3:0]);
+wire [23:0] lb_rgb = mix2 ? {mx_r[7:4], mx_g[7:4], mx_b[7:4], mx_r[3:0], mx_g[3:0], mx_b[3:0]} : {c1r, c2r};
 zx_render #(.FETCH_LEAD(FETCH_LEAD)) u_render (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line),
-	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(m16_on && !full), .m512(m512 && !full), .m512_mono(set[17]), .x384(x384_720), .mc8(mc8), .m384(m384 && !full), .fc_en(opt_fc), .ulap(ulap), .nofl_en(opt_nofl), .nofl_on(nofl_on),
+	.frame_tick(frame_tick), .border(border), .border_bri(opt_pal && border_bri), .scr(p7ffd[3]), .pff(opt_timex ? pff : 8'd0), .m16(m16_on && !full), .m512(m512 && !full), .m512_mono(set[17]), .x384(x384_720), .mc8(mc8), .m384(m384 && !full), .fc_en(opt_fc), .ulap(ulap), .fm_cur(fm_cur), .fm_prev(fm_prev), .fm_mix(fm_mix),
 	.sd_rd(r_sd_rd), .sd_addr(r_sd_addr), .sd_done(sd_done), .sd_data(sd_rdata), .sd_late(sd_late),
 	.vram_raddr(vram_raddr), .vram_rdata(vram_rd), .lb_we(lb_we), .lb_addr(lb_waddr), .lb_data(lb_wd), .idx_out(idx_out));
+
+// noflic: frame mixing (frame buffer in the SDRAM, detection)
+wire [7:0] fm_cur, fm_prev;
+wire fm_mix;
+wire [15:0] fm_late;
+fmix #(.OFF_FR(NF_OFF)) u_fmix (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .line(line), .frame_tick(frame_tick), .locked(locked),
+	.nmode(nf_mode), .scr(p7ffd[3]), .cur(fm_cur), .prev(fm_prev), .mix(fm_mix), .on(fm_on),
+	.c_rd(fm_crd), .c_we(fm_cwe), .c_addr(fm_caddr), .c_wdata(fm_cwdata), .c_done(fm_cdone), .c_data(l2_bdata),
+	.late(fm_late));
 
 // palette: looked up as the renderer writes the line buffer (a change shows from that host T state on)
 zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
@@ -352,14 +375,14 @@ assign dbg_v = v;
 assign dbg_locked = host;
 
 // OSD state into clk_pix (changes rarely: a bit skew lasts one clock)
-reg [34:0] osd_s1 = 35'd0, osd_s2 = 35'd0;
+reg [42:0] osd_s1 = 43'd0, osd_s2 = 43'd0;
 always @(posedge clk_pix) begin
 	osd_s1 <= {osd_on, sel, set, sv_st, mode};
 	osd_s2 <= osd_s1;
 end
-wire p_on = osd_s2[34];
-wire [3:0] p_sel = osd_s2[33:30];
-wire [23:0] p_set = osd_s2[29:6];
+wire p_on = osd_s2[42];
+wire [3:0] p_sel = osd_s2[41:38];
+wire [31:0] p_set = osd_s2[37:6];
 wire [1:0] p_sv = osd_s2[5:4];
 wire [3:0] p_mode = osd_s2[3:0];
 wire signed [4:0] p_hsh = p_set[7:3], p_vsh = p_set[12:8];
@@ -386,7 +409,7 @@ always @(posedge clk_pix) begin
 	if (xh[1:0] == 2'd0) begin u_c <= u_n; l_c <= l_n; end
 end
 wire [11:0] fpt = !p_w256 ? fb_q[11:0] : (p_l2 && !l_c[12]) ? l_c[11:0] : u_c[11:0];
-line_buf u_lb (.wclk(clk_sys), .we(lb_we1), .waddr(lb_waddr1), .wdata(lb_rgb),
+line_buf u_lb (.wclk(clk_sys), .we(lb_we2), .waddr(lb_waddr2), .wdata(lb_rgb),
 	.rclk(clk_pix), .raddr({v[1] ^ p_vsh[0], lb_x}), .rdata(lb_q));
 
 wire [7:0] tr, tg, tb;

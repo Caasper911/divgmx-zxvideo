@@ -16,16 +16,16 @@ if [ "$WHAT" = f0 ] || [ "$WHAT" = all ]; then
 fi
 if [ "$WHAT" = f1 ] || [ "$WHAT" = all ]; then
 	$IV/iverilog -g2005 -DSIM -o out/tb_f1.vvp tb_f1.v sdram_model.v ../rtl/zx_core.v ../rtl/bus/zx_host.v \
-		../rtl/bus/zx_sniff.v ../rtl/video/zx_vram.v ../rtl/video/zx_render.v ../rtl/video/line_buf.v ../rtl/video/zx_palette.v ../rtl/video/zx_ulapal.v \
+		../rtl/bus/zx_sniff.v ../rtl/video/zx_vram.v ../rtl/video/zx_render.v ../rtl/video/fmix.v ../rtl/video/line_buf.v ../rtl/video/zx_palette.v ../rtl/video/zx_ulapal.v \
 		../rtl/video/video_timing.v ../rtl/video/video_timing_xga.v ../rtl/video/full1024.v ../rtl/video/layer2.v ../rtl/video/test_pattern.v ../rtl/sdram/sdram_ctrl.v ../rtl/sdram/sdram_port.v \
 		spi_flash_model.v ../rtl/osd/osd_menu.v ../rtl/osd/osd_flash.v ../rtl/osd/osd_draw.v ../rtl/osd/osd_rom.v
 	# the screen modes in parallel (~2 min each)
-	for m in 0 1 2 6 16 100 200 300 400 401 402 405 406 407 500 501 600 601 700 701 702 703 704 705 706 707 708 709 800; do
+	for m in 0 1 2 6 16 100 200 201 202 300 400 401 402 405 406 407 500 501 600 601 700 701 702 703 704 705 706 707 708 709 800; do
 		$IV/vvp -n out/tb_f1.vvp +mode=$m > out/tb_f1_m$m.log 2>&1 &
 	done
 	wait
 	ok=1
-	for m in 0 1 2 6 16 100 200 300 400 401 402 405 406 407 500 501 600 601 700 701 702 703 704 705 706 707 708 709 800; do
+	for m in 0 1 2 6 16 100 200 201 202 300 400 401 402 405 406 407 500 501 600 601 700 701 702 703 704 705 706 707 708 709 800; do
 		echo "== mode $m"; grep -v '^genlock\|^host' out/tb_f1_m$m.log
 		grep -q '^PASS' out/tb_f1_m$m.log || ok=0
 		for p in out/f1_m$m.ppm out/f1_m${m}a.ppm out/f1_m${m}b.ppm; do [ -f $p ] && powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w ppm2png.ps1)" \

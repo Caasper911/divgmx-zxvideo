@@ -6,7 +6,8 @@
 // them; no reads for STALE_MS: all released (a program that stopped polling must not leave keys held).
 // Settings set[15:0]: [1:0] port #FF (0 palette, 1 Timex, 2 off), [2] 16 colours on, [7:3] shift X, [12:8] shift Y
 // (signed -8..+8), [14:13] scanlines (0 off, 1 25 %, 2 50 %), [15] noflic off (0 = Auto), [16] ULA+ off (0 = on),
-// [18:17] 512x192 (0 colour, 1 mono, 2 off), [19] FlashColor on, [21:20] No border = 1024x768 (0 off, 1 16C, 2 ZX: the modes 1024x768 can show, 3 all: always), [22] 512x384 on, [23] Layer 2 off (0 = on).
+// [18:17] 512x192 (0 colour, 1 mono, 2 off), [19] FlashColor on, [21:20] No border = 1024x768 (0 off, 1 16C, 2 ZX: the modes 1024x768 can show, 3 all: always), [22] 512x384 on, [23] Layer 2 off (0 = on),
+// [24] noflic On (with [15] = 0; noflic: [15] Off, [24] On, neither Auto), [31:25] 0.
 // Items: 0 port #FF, 1 16 colours, 2 No border (1024x768), 3 512x192, 4 512x384, 5 FlashColor, 6 noflic, 7 ULA+, 8 Layer 2,
 // 9 shift X, 10 shift Y, 11 scanlines, 12 save, 13 defaults. Loaded from the flash at start (ld_ok), saved by
 // the Save item (osd_flash).
@@ -23,7 +24,7 @@ module osd_menu #(
 	// flash
 	input  wire        ld_done,      // load finished (pulse)
 	input  wire        ld_ok,        // the record was valid
-	input  wire [23:0] ld_set,
+	input  wire [31:0] ld_set,
 	output reg         sv_start = 1'b0,
 	input  wire        sv_busy,
 	input  wire        sv_done,      // save finished (pulse)
@@ -31,12 +32,12 @@ module osd_menu #(
 	// menu
 	output reg         osd_on = 1'b0,
 	output reg  [3:0]  sel = 4'd0,
-	output reg  [23:0] set = DEFAULTS,
+	output reg  [31:0] set = DEFAULTS,
 	output reg  [1:0]  sv_st = 2'd0, // 0 idle, 1 busy, 2 saved, 3 error
 	output wire [39:0] keys          // row r, bit b = keys[r * 5 + b], 1 = pressed (for tests)
 );
 
-localparam [23:0] DEFAULTS = 24'h000004;   // palette, 16 colours on, noflic Auto, ULA+ on, no shift / scanlines
+localparam [31:0] DEFAULTS = 32'h00000004;   // palette, 16 colours on, noflic Auto, ULA+ on, no shift / scanlines
 
 // ---------------------------------------------------------------- 1 ms tick
 reg [16:0] ms_cnt = 17'd0;
@@ -125,8 +126,10 @@ end
 wire [1:0] ffm = set[1:0];
 wire signed [4:0] hsh = set[7:3], vsh = set[12:8];
 wire [1:0] scl = set[14:13];
+wire [1:0] nfv = set[15] ? 2'd2 : set[24] ? 2'd1 : 2'd0;     // noflic 0 Auto, 1 On, 2 Off
 wire inc = (ev == 3'd4) || (ev == 3'd5);
 wire dec = (ev == 3'd3);
+wire [1:0] nfn = inc ? ((nfv == 2'd2) ? 2'd0 : nfv + 2'd1) : ((nfv == 2'd0) ? 2'd2 : nfv - 2'd1);
 
 always @(posedge clk) begin
 	sv_start <= 1'b0;
@@ -145,7 +148,7 @@ always @(posedge clk) begin
 				                          ((set[18:17] == 2'd0) ? 2'd2 : set[18:17] - 2'd1);
 				4'd4: set[22] <= !set[22];
 				4'd5: set[19] <= !set[19];
-				4'd6: set[15] <= !set[15];
+				4'd6: begin set[15] <= (nfn == 2'd2); set[24] <= (nfn == 2'd1); end
 				4'd7: set[16] <= !set[16];
 				4'd8: set[23] <= !set[23];
 				4'd9: if (inc && hsh != 5'sd8) set[7:3] <= hsh + 5'sd1;

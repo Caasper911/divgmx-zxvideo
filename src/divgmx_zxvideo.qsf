@@ -32,6 +32,7 @@ set_global_assignment -name VERILOG_FILE rtl/bus/zx_host.v
 set_global_assignment -name VERILOG_FILE rtl/bus/zx_sniff.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_vram.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_render.v
+set_global_assignment -name VERILOG_FILE rtl/video/fmix.v
 set_global_assignment -name VERILOG_FILE rtl/video/line_buf.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_palette.v
 set_global_assignment -name VERILOG_FILE rtl/video/zx_ulapal.v

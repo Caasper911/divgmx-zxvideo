@@ -13,7 +13,7 @@ module osd_draw #(
 	input  wire [9:0]  v,
 	input  wire        on,
 	input  wire [3:0]  sel,
-	input  wire [23:0] set,
+	input  wire [31:0] set,
 	input  wire [1:0]  sv_st,
 	input  wire        locked,
 	input  wire [3:0]  mode,         // 0 standard, 1 screen 1, 2 hicolour, 3 hires, 4 16 colours, 5 noflic, 6 ULA+, 7 512x192, 8 16C 1024x768, 9 512 multicolour, 10 512 on 1024x768, 11 512x384, 12 Layer 2, 13 Layer 2 on 1024x768, 14 the standard / Timex screen on 1024x768
@@ -68,7 +68,7 @@ always @* begin
 		5'd4: vstr = (set[18:17] == 2'd0) ? "Colour  " : (set[18:17] == 2'd1) ? "Mono    " : "Off     ";
 		5'd5: vstr = set[22] ? "On      " : "Off     ";
 		5'd6: vstr = set[19] ? "On      " : "Off     ";
-		5'd7: vstr = set[15] ? "Off     " : "Auto    ";
+		5'd7: vstr = set[15] ? "Off     " : set[24] ? "On      " : "Auto    ";
 		5'd8: vstr = set[16] ? "Off     " : "On      ";
 		5'd9: vstr = set[23] ? "Off     " : "On      ";
 		5'd10: vstr = num(hsh);

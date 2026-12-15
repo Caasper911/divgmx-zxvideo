@@ -15,9 +15,10 @@
 // Window (host coordinates, T 0 = frame start): every line, T states VIS_H0..223 (188 T = 752 points: the 720 shown
 // from T 42 plus room for the OSD shift X; the output reads x = h + 24 - shift); the OSD shift Y picks lines.
 // paper from line PAPER_V, T state PAPER_H (Pentagon: T 17988 = 80 x 224 + 68, checked on the board).
-// Noflic (gigascreen): #7FFD D3 sampled at every frame start; changed in NF_ON frames in a row -> on, NF_OFF frames
-// without a change -> off (nofl_en = 0: never). While on, a group of the BRAM modes (not 16 colours) is fetched from
-// both screens (page 5 and page 7) and every point gets two indices; zx_core shows the mean of the two colours.
+// Noflic (fmix): at every T state of the window the renderer gives fm_cur (the 4-bit entries of its two points) and
+// gets fm_prev (the same T state of the last frame) the clock after; with fm_mix (this line) and a mixable mode (the
+// standard screen, Timex screen 1 / hicolour, multicolour 8x1, the border; not ULA+, hires, 16C, 512, 384x304; not
+// the points of a FlashColor cell) entry 2 of the points is the last frame's entry: zx_core shows the mean.
 // 512x192 (Pentagon, #EFF7 D1; m512): every 16 points two bytes: points #0000 with attribute #1800, then points
 // #2000 with attribute #3800 (the standard offsets); colour: ink / paper of each 8x8 cell (FLASH, BRIGHT, ULA+ as
 // usual), mono: white on black. 4 points a T state, like hires.
@@ -66,8 +67,9 @@ module zx_render #(
 	input  wire        m384,         // #EFF7 D6: 384x304
 	input  wire        fc_en,        // OSD: FlashColor
 	input  wire        ulap,         // ULA+ palette on
-	input  wire        nofl_en,      // OSD Noflic Auto
-	output wire        nofl_on,      // noflic now
+	output wire [7:0]  fm_cur,       // noflic: {entry of point 0, entry of point 1} of this T state (with t_tick)
+	input  wire [7:0]  fm_prev,      // the same of the last frame, the clock after t_tick
+	input  wire        fm_mix,       // mix this line
 	output reg         sd_rd = 1'b0,
 	output reg  [16:0] sd_addr = 17'd0,
 	input  wire        sd_done,
@@ -88,23 +90,6 @@ reg [4:0] fcnt = 5'd0;
 always @(posedge clk) if (frame_tick) fcnt <= fcnt + 5'd1;
 wire flash = fcnt[4];
 
-// ---------------------------------------------------------------- noflic detection
-localparam NF_ON = 4, NF_OFF = 10;
-reg scr_f = 1'b0, nf_det = 1'b0;
-reg [3:0] nf_run = 4'd0;
-always @(posedge clk) if (frame_tick) begin
-	scr_f <= scr;
-	if (scr != scr_f) begin
-		if (nf_det) nf_run <= 4'd0;
-		else if (nf_run == NF_ON - 1) begin nf_det <= 1'b1; nf_run <= 4'd0; end
-		else nf_run <= nf_run + 4'd1;
-	end else begin
-		if (!nf_det) nf_run <= 4'd0;
-		else if (nf_run == NF_OFF - 1) begin nf_det <= 1'b0; nf_run <= 4'd0; end
-		else nf_run <= nf_run + 4'd1;
-	end
-end
-assign nofl_on = nofl_en && nf_det;
 
 wire [2:0] mode_now = m16 ? M_16C : m512 ? ((mc8 && !m512_mono) ? M_512M : M_512) : m384 ? M_384 : mc8 ? M_HICOL : pff[2] ? M_HIRES : pff[1] ? M_HICOL : pff[0] ? M_SCR1 : M_STD;
 
@@ -161,7 +146,7 @@ reg [14:0] a2_addr = 15'd0, b2_addr = 15'd0;
 reg [12:0] pix_off_q = 13'd0;
 reg [9:0] att_off_q = 10'd0;
 always @(posedge clk) if (fst == 4'd0) begin pix_off_q <= pix_off; att_off_q <= att_off; end
-wire nf_now = nofl_on && mode_now != M_16C && mode_now != M_512 && mode_now != M_512M && mode_now != M_384;
+wire nf_now = 1'b0;                                          // (two screens a group: the old noflic, not used)
 reg nxt_sd = 1'b0;                                           // the group's bytes are C, D (384: SDRAM line)
 // BRAM read: address set in state k, data taken in state k + 3. Noflic: A, B from page 5, then A2, B2 from page 7.
 // 512x384: A, B, A2, B2 of screen 5, then the same of screen 7 (states 4..10)
@@ -405,6 +390,12 @@ reg [23:0] cq = 24'd0, cq2 = 24'd0;   // 4 colours, first in [23:18]
 reg [3:0] mq = 4'd0;                   // FlashColor mix of the 4 points, first in [3]
 reg [9:0] xb = 10'd0;
 reg lpar = 1'b0;
+// noflic: the two points of this T state for the frame buffer; mixable mode now
+assign fm_cur = {cq_n[21:18], cq_n[9:6]};
+wire fm_mode = !ulap && (mode_now == M_STD || mode_now == M_SCR1 || mode_now == M_HICOL);
+reg fmx = 1'b0;
+reg [7:0] pv = 8'd0;
+wire [5:0] e2 = (fmx && !mq[3]) ? {2'b00, wcnt[2] || wcnt == 3'd3 ? pv[7:4] : pv[3:0]} : cq2[23:18];
 
 always @(posedge clk) begin
 	lb_we <= 1'b0;
@@ -422,13 +413,17 @@ always @(posedge clk) begin
 			mq <= mq_n;
 			xb <= x0;
 			lpar <= line[0];
-			wcnt <= 3'd4;
+			fmx <= fm_mix && fm_mode;
+			wcnt <= 3'd5;
 		end
+	end else if (wcnt == 3'd5) begin                   // fm_prev comes now
+		pv <= fm_prev;
+		wcnt <= 3'd4;
 	end else if (wcnt != 3'd0) begin
 		wcnt <= wcnt - 3'd1;
 		lb_we <= 1'b1;
 		lb_addr <= {lpar, xb + (3'd4 - wcnt)};
-		lb_data <= {mq[3], cq[23:18], cq2[23:18]};
+		lb_data <= {mq[3], cq[23:18], e2};
 		mq <= {mq[2:0], 1'b0};
 		cq <= {cq[17:0], 6'd0};
 		cq2 <= {cq2[17:0], 6'd0};

@@ -142,6 +142,7 @@ reg x7 = 0;                      // +mode=405 / 406 / 407: 512x384 on 720x576 (c
 reg [7:0] m6 [0:16383];
 integer m1024 = 0;
 reg gs = 0;                      // +mode=200: gigascreen (noflic)
+integer nfm = 0;                 // +mode=201 / 202: noflic by frame flicker / off and no false start
 reg l2 = 0;                      // +mode=800: Next Layer 2
 integer l2x = 0;                 // +mode=705 / 706: Layer 2 on 1024x768 over the standard screen / 16C
 reg [7:0] m7 [0:16383];
@@ -177,6 +178,7 @@ initial begin
 	if (!$value$plusargs("mode=%d", mode)) mode = 0;
 	if (mode == 100) begin osd = 1; mode = 0; end
 	if (mode == 200) begin gs = 1; mode = 0; end
+	if (mode == 201 || mode == 202) begin gs = 1; nfm = mode; mode = 0; end
 	if (mode == 300) begin ul = 1; mode = 0; end
 	if (mode == 501) begin fcm = 1; mode = 0; end
 	if (mode == 800) begin l2 = 1; mode = 0; end
@@ -301,7 +303,7 @@ sdram_model u_sdram (.clk(clk_sdr), .dq(dram_dq), .a(dram_a), .ba(dram_ba), .dqm
 	.ncas(dram_ncas), .nwe(dram_nwe));
 wire spi_clk, spi_ncs, spi_mosi, spi_miso;
 spi_flash_model u_flash (.sck(spi_clk), .ncs(spi_ncs), .mosi(spi_mosi), .miso(spi_miso));
-zx_core #(.SDRAM_INIT(800), .MS(2160), .FULL_FR(1)) u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_sdr(clk_sdr),
+zx_core #(.SDRAM_INIT(800), .MS(2160), .FULL_FR(1), .NF_OFF(6)) u_core (.clk_sys(clk_sys), .clk_pix(clk_pix), .clk_sdr(clk_sdr),
 	.dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm), .dram_nras(dram_nras),
 	.dram_ncas(dram_ncas), .dram_nwe(dram_nwe), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
 	.bus_a(A), .bus_d(Dbus), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nrd(nrd), .bus_nm1(nm1),
@@ -490,8 +492,8 @@ task osd_run;
 		if (u_core.sel !== 4'd12) osd_fail("item not Save");
 		if (u_core.set !== 24'h004114) osd_fail("settings not 4114");
 		if (u_core.sv_st !== 2'd2) osd_fail("save not ok");
-		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h56 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
-			u_flash.mem[4] !== 8'h00 || u_flash.mem[5] !== 8'hF0) osd_fail("flash record");
+		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h57 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
+			u_flash.mem[4] !== 8'h00 || u_flash.mem[5] !== 8'h00 || u_flash.mem[6] !== 8'hF0) osd_fail("flash record");
 		if (u_flash.errors != 0 || u_flash.erases != 1 || u_flash.programs != 1) osd_fail("flash protocol");
 
 		// frame A: the menu
@@ -553,10 +555,17 @@ task osd_run;
 	end
 endtask
 
-// ---------------------------------------------------------------- +mode=200: gigascreen / noflic
-// Screen 7 (through #C000 with #7FFD = 7): pixels of screen 5 xor F0, attributes with ink and paper swapped.
-// From frame 1 the host switches the screen (#7FFD D3) at T 200 of every frame; noflic has to come on after 4
-// changes (not before), and the captured frame must show the mean of the two screens at every paper point.
+// ---------------------------------------------------------------- +mode=200 / 201 / 202: noflic (frame mixing)
+// 200: screen 7 (through #C000 with #7FFD = 7): pixels of screen 5 xor F0, attributes with ink and paper swapped.
+// The host switches the screen (#7FFD D3) at T 200 of every frame; noflic (detector A) comes on after 6 changes
+// (not before), mixing from the next frame: the captured frame shows the mean of the two screens at every paper
+// point, the border as it is.
+// 201: no screen switching: every frame at T 200 the border alternates 7 / 1 and the attributes of character row 0
+// are written with ink and paper swapped / back; frames 1..4 also carry 3000 fast writes (1 T /WR, a /BUSRQ
+// copier) into page 2 (SDRAM load). Detector B turns noflic on (A does not); captured frame: border = mean of 7
+// and 1 everywhere, paper row 0 = mean of ink and paper, the rest of the paper as it is; no SDRAM write lost.
+// 202: 9 frames of border flicker (on), then 14 frames of motion (a block moving in attribute row 0, the border
+// fixed): noflic has to go off (NF_OFF = 6 frames) and stay off, then 6 static frames: still off.
 function [23:0] mix_rgb(input [3:0] c1, input [3:0] c2);
 	reg [11:0] p, q;
 	reg [4:0] sr, sg, sb;
@@ -577,35 +586,18 @@ function [3:0] expect7(input integer ln, input integer ox);
 		expect7 = pb[bt] ? {ab[6], ab[2:0]} : {ab[6], ab[5:3]};
 	end
 endfunction
-integer gf, nf_first, f0;
+integer gf, nf_first, f0, nf_off;
 reg [7:0] t8;
-task gs_run;
+reg [23:0] bmix;
+task gs_check_paper(input integer rows0);    // paper: rows0 = 1: character row 0 is ink / paper mixed (201)
 	begin
-		io_write(16'h7FFD, 8'h07);
-		for (i = 0; i < 16'h1B00; i = i + 1) begin
-			t8 = m5[i];
-			m7[i] = (i < 16'h1800) ? t8 ^ 8'hF0 : {t8[7:6], t8[2:0], t8[5:3]};
-			mem_write(16'hC000 + i, m7[i]);
-		end
-		io_write(16'h7FFD, 8'h00);
-		$display("gigascreen: screen 7 written by frame %0d", tb_frame);
-		nf_first = -1;
-		f0 = tb_frame;
-		cap = 0; cap_frame = f0 + 7;
-		for (gf = f0 + 1; gf <= f0 + 8; gf = gf + 1) begin
-			wait_ft(gf, 200);
-			io_write(16'h7FFD, (gf % 2) ? 8'h08 : 8'h00);
-			if (nf_first < 0 && u_core.nofl_on) nf_first = gf;
-		end
-		$display("gigascreen: noflic on from the frame of change %0d (changes from %0d)", nf_first, f0 + 1);
-		wait (cap == 2);
-		save_ppm("out/f1_m200.ppm");
-		if (!u_core.nofl_on) osd_fail("noflic off");
-		if (nf_first < f0 + 5) osd_fail("noflic on too early");
 		bad = 0;
 		for (ln = 0; ln < 192; ln = ln + 1)
 			for (ox = 0; ox < 512; ox = ox + 1) begin
-				want = mix_rgb(expect_px(ln, ox), expect7(ln, ox));
+				t8 = m5[16'h1800 + (ln / 8) * 32 + ox / 16];
+				if (nfm == 0) want = mix_rgb(expect_px(ln, ox), expect7(ln, ox));
+				else if (rows0 && ln < 8) want = mix_rgb({t8[6], t8[2:0]}, {t8[6], t8[5:3]});
+				else want = zx_rgb(expect_px(ln, ox));
 				for (y = 0; y < 2; y = y + 1) begin
 					got = img[(2 * (48 + ln) + y) * 720 + 104 + ox];
 					if (got !== want) begin
@@ -614,7 +606,89 @@ task gs_run;
 					end
 				end
 			end
-		if (bad) osd_fail("noflic paper"); else $display("gigascreen: all paper points are the mean of the two screens");
+		if (bad) osd_fail("noflic paper"); else $display("noflic: all paper points right");
+	end
+endtask
+task gs_check_border(input [23:0] w);
+	begin
+		bad = 0;
+		for (y = 0; y < 576; y = y + 1)
+			for (x = 0; x < 720; x = x + 1)
+				if (y < 96 || y >= 480 || x < 104 || x >= 616) begin
+					got = img[y * 720 + x];
+					if (got !== w) begin
+						if (bad < 5) $display("noflic border: y %0d x %0d got %h want %h", y, x, got, w);
+						bad = bad + 1;
+					end
+				end
+		if (bad) osd_fail("noflic border"); else $display("noflic: all border points %h", w);
+	end
+endtask
+task row0_attrs(input sw, input integer blk);   // attribute row 0: swapped ink / paper, or a moving block
+	integer c;
+	begin
+		for (c = 0; c < 32; c = c + 1) begin
+			t8 = m5[16'h1800 + c];
+			if (blk >= 0) mem_write(16'h5800 + c, (c == blk) ? 8'h38 : t8);
+			else mem_write(16'h5800 + c, sw ? {t8[7:6], t8[2:0], t8[5:3]} : t8);
+		end
+	end
+endtask
+task gs_run;
+	begin
+		if (nfm == 0) begin
+			io_write(16'h7FFD, 8'h07);
+			for (i = 0; i < 16'h1B00; i = i + 1) begin
+				t8 = m5[i];
+				m7[i] = (i < 16'h1800) ? t8 ^ 8'hF0 : {t8[7:6], t8[2:0], t8[5:3]};
+				mem_write(16'hC000 + i, m7[i]);
+			end
+			io_write(16'h7FFD, 8'h00);
+			$display("noflic: screen 7 written by frame %0d", tb_frame);
+		end
+		nf_first = -1; nf_off = -1;
+		f0 = tb_frame;
+		if (nfm != 202) begin
+			cap = 0; cap_frame = f0 + 12;
+			for (gf = f0 + 1; gf <= f0 + 13; gf = gf + 1) begin
+				wait_ft(gf, 200);
+				if (nfm == 0) io_write(16'h7FFD, (gf % 2) ? 8'h08 : 8'h00);
+				else begin
+					io_write(16'h00FE, (gf % 2) ? 8'd1 : 8'd7);
+					row0_attrs(gf % 2, -1);
+					if (gf <= f0 + 4) for (i = 0; i < 3000; i = i + 1) mem_write_fast(16'h8000 + i, i[7:0]);
+				end
+				if (nf_first < 0 && u_core.nofl_on) nf_first = gf;
+			end
+			$display("noflic: on from frame %0d (flicker from %0d), detector A %b B %b, late lines %0d, mix %b",
+				nf_first, f0 + 1, u_core.u_fmix.hit_a, u_core.u_fmix.hit_b, u_core.fm_late, u_core.fm_mix);
+			wait (cap == 2);
+			save_ppm(nfm == 0 ? "out/f1_m200.ppm" : "out/f1_m201.ppm");
+			if (!u_core.nofl_on) osd_fail("noflic off");
+			if (nf_first < f0 + 5) osd_fail("noflic on too early");
+			if (nfm == 201 && u_core.u_fmix.hit_a) osd_fail("detector A without screen switching");
+			if (u_core.sd_overflow) osd_fail("SDRAM write lost");
+			bmix = (nfm == 0) ? zx_rgb(4'd7) : mix_rgb(4'd7, 4'd1);
+			gs_check_border(bmix);
+			gs_check_paper(nfm == 201);
+		end else begin
+			for (gf = f0 + 1; gf <= f0 + 9; gf = gf + 1) begin
+				wait_ft(gf, 200);
+				io_write(16'h00FE, (gf % 2) ? 8'd1 : 8'd7);
+			end
+			if (!u_core.nofl_on) osd_fail("noflic not on after 9 flicker frames");
+			else $display("noflic: on after the flicker (frame %0d)", tb_frame);
+			io_write(16'h00FE, 8'd7);
+			for (gf = f0 + 10; gf <= f0 + 29; gf = gf + 1) begin
+				wait_ft(gf, 200);
+				if (gf <= f0 + 23) row0_attrs(0, (gf * 3) % 32);
+				else if (gf == f0 + 24) row0_attrs(0, -1);
+				if (nf_off < 0 && !u_core.fm_on) nf_off = gf;
+				if (nf_off >= 0 && u_core.fm_on) osd_fail("noflic on again (motion / static)");
+			end
+			$display("noflic: off from frame %0d (motion from %0d)", nf_off, f0 + 10);
+			if (nf_off < 0) osd_fail("noflic not off after the motion");
+		end
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end
@@ -904,7 +978,7 @@ initial if ($test$plusargs("lock")) begin
 	$finish;
 end
 
-initial if (!$test$plusargs("lock")) begin #200_000_000; $display("FAIL: timeout (cap %0d, locked %0d, frame %0d)", cap, locked, tb_frame); $finish; end
+initial if (!$test$plusargs("lock")) begin #(gs ? 900_000_000 : 200_000_000); $display("FAIL: timeout (cap %0d, locked %0d, frame %0d)", cap, locked, tb_frame); $finish; end
 
 
 // ---------------------------------------------------------------- +mode=800: Next Layer 2
