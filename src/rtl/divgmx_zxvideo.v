@@ -53,9 +53,10 @@ module divgmx_zxvideo (
 	output wire        BUS_NIORQGE
 );
 
-// ---------------------------------------------------------------- passive bus, idle peripherals
+// ---------------------------------------------------------------- bus outputs, idle peripherals
 // the card drives the bus only to answer the ULA+ data port read (#FF3B, ULA+ on in the OSD): data buffer
-// towards the bus, /IORQGE blocks host ports for that cycle (as divgmx_basic does for its ports)
+// towards the bus, /IORQGE blocks host ports for that cycle (as divgmx_basic does for its ports); and /ROMOE
+// blocks the host ROM in Layer 2 mapped writes into #0000-#3FFF (Layer 2 on in the OSD)
 wire ul_oe;
 wire [7:0] ul_dout;
 assign BUS_D       = ul_oe ? ul_dout : 8'hZZ;

@@ -77,7 +77,7 @@
 | 512x384 | Off / On — 512x192 как 512x384: чётные строки экран 5, нечётные экран 7 |
 | FlashColor | Off / On |
 | Noflic | Auto / Off |
-| ULA+ | On / Off (Off — карта полностью пассивна) |
+| ULA+ | On / Off (Off — карта не отвечает на чтение `#FF3B`) |
 | Layer 2 | On / Off — Next Layer 2 поверх экрана |
 | Shift X / Shift Y | −8..+8 (сдвиг картинки, точки / строки ZX) |
 | Scanlines | Off / 25% / 50% |

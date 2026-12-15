@@ -17,7 +17,7 @@ set_clock_groups -exclusive \
 	-group [get_clocks {u_pll|u_pll|auto_generated|pll1|clk[0] u_pll|u_pll|auto_generated|pll1|clk[1]}] \
 	-group [get_clocks {u_pll|u_pll|auto_generated|pll1|clk[3] u_pll|u_pll|auto_generated|pll1|clk[4]}]
 
-# outputs that never toggle (passive bus levels, idle flash / SD / audio)
+# outputs that never toggle (released bus lines, idle flash / SD / audio)
 set_false_path -to [get_ports {BUF_DIR[*] BUS_N* BUS_D[*] NCSO ASDO DCLK SD_NCS OUT_L OUT_R I2C_*}]
 
 # SDRAM at 54 MHz: DRAM_CLK = clk_sdr through DDIO; commands / data out on the falling edge, read data in on a

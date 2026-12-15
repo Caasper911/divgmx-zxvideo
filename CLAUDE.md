@@ -1,6 +1,6 @@
 # DivGMX ZX video
 
-A passive ZX Spectrum video card on the DivGMX board (Cyclone IV EP4CE10E22C8, Quartus II 13.0sp1): it listens to
+A ZX Spectrum video card on the DivGMX board (Cyclone IV EP4CE10E22C8, Quartus II 13.0sp1): it listens to
 the ZX bus (memory writes into video pages, port writes #FE #7FFD #FF #EFF7, keyboard reads of #FE) and shows the
 host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 640 HDMI lines of 32 us).
 
