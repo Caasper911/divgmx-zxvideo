@@ -85,6 +85,7 @@
 | Layer 2 | On / Off — Next Layer 2 поверх экрана |
 | Shift X / Shift Y | −8..+8 (сдвиг картинки, точки / строки ZX) |
 | Scanlines | Off / 25% / 50% |
+| NMI reset | Off / On — кнопка NMI (или /NMI шины от любого устройства) возвращает видео к обычному Спектруму, как RESET: Timex, 16C / 512 / мультиколор / 384 (`#EFF7`), ULA+, Layer 2, палитры; страницы `#7FFD` не трогает |
 | Save settings | сохранить во флэш (Saved / Error) |
 | Defaults | значения по умолчанию |
 

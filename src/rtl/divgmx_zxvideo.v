@@ -117,7 +117,7 @@ zx_core u_core (
 	.dram_dq(DRAM_DQ), .dram_a(DRAM_A), .dram_ba(DRAM_BA), .dram_dqm(DRAM_DQM), .dram_nras(DRAM_NRAS),
 	.dram_ncas(DRAM_NCAS), .dram_nwe(DRAM_NWE),
 	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
-	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET), .ul_oe(ul_oe), .ul_dout(ul_dout), .rom_blk(rom_blk),
+	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET), .bus_nnmi(BUF_NNMI), .ul_oe(ul_oe), .ul_dout(ul_dout), .rom_blk(rom_blk),
 	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(DATA0),
 	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .full(full), .dbg_h(), .dbg_v(), .dbg_locked()
 );

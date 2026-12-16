@@ -7,9 +7,10 @@
 // Settings set[15:0]: [1:0] port #FF (0 palette, 1 Timex, 2 off), [2] 16 colours on, [7:3] shift X, [12:8] shift Y
 // (signed -8..+8), [14:13] scanlines (0 off, 1 25 %, 2 50 %), [15] noflic off (0 = Auto), [16] ULA+ off (0 = on),
 // [18:17] 512x192 (0 colour, 1 mono, 2 off), [19] FlashColor on, [21:20] No border = 1024x768 (0 off, 1 16C, 2 ZX: the modes 1024x768 can show, 3 all: always), [22] 512x384 on, [23] Layer 2 off (0 = on),
-// [24] noflic On (with [15] = 0; noflic: [15] Off, [24] On, neither Auto), [31:25] 0.
+// [24] noflic On (with [15] = 0; noflic: [15] Off, [24] On, neither Auto), [25] NMI reset on (host /NMI resets the
+// video modes and palettes), [31:26] 0.
 // Items: 0 port #FF, 1 16 colours, 2 No border (1024x768), 3 512x192, 4 512x384, 5 FlashColor, 6 noflic, 7 ULA+, 8 Layer 2,
-// 9 shift X, 10 shift Y, 11 scanlines, 12 save, 13 defaults. Loaded from the flash at start (ld_ok), saved by
+// 9 shift X, 10 shift Y, 11 scanlines, 12 NMI reset, 13 save, 14 defaults. Loaded from the flash at start (ld_ok), saved by
 // the Save item (osd_flash).
 module osd_menu #(
 	parameter MS       = 108000,   // clk_sys clocks a millisecond
@@ -137,8 +138,8 @@ always @(posedge clk) begin
 	if (ld_done && ld_ok) set <= ld_set;
 	if (sv_done) sv_st <= sv_ok ? 2'd2 : 2'd3;
 	if (osd_on && ev != 3'd0) begin
-		if (ev == 3'd1) sel <= (sel == 4'd0) ? 4'd13 : sel - 4'd1;
-		if (ev == 3'd2) sel <= (sel == 4'd13) ? 4'd0 : sel + 4'd1;
+		if (ev == 3'd1) sel <= (sel == 4'd0) ? 4'd14 : sel - 4'd1;
+		if (ev == 3'd2) sel <= (sel == 4'd14) ? 4'd0 : sel + 4'd1;
 		if (inc || dec)
 			case (sel)
 				4'd0: set[1:0] <= inc ? ((ffm == 2'd2) ? 2'd0 : ffm + 2'd1) : ((ffm == 2'd0) ? 2'd2 : ffm - 2'd1);
@@ -156,7 +157,8 @@ always @(posedge clk) begin
 				4'd10: if (inc && vsh != 5'sd8) set[12:8] <= vsh + 5'sd1;
 				      else if (dec && vsh != -5'sd8) set[12:8] <= vsh - 5'sd1;
 				4'd11: set[14:13] <= inc ? ((scl == 2'd2) ? 2'd0 : scl + 2'd1) : ((scl == 2'd0) ? 2'd2 : scl - 2'd1);
-				4'd12: if (inc && !sv_busy) begin sv_start <= 1'b1; sv_st <= 2'd1; end
+				4'd12: set[25] <= !set[25];
+				4'd13: if (inc && !sv_busy) begin sv_start <= 1'b1; sv_st <= 2'd1; end
 				default: if (inc) set <= DEFAULTS;
 			endcase
 	end

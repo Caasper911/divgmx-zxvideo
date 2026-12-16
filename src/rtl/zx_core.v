@@ -28,6 +28,7 @@ module zx_core #(
 	input  wire        bus_nrd,
 	input  wire        bus_nm1,
 	input  wire        bus_nreset,
+	input  wire        bus_nnmi,     // host /NMI (the NMI button): video reset with the OSD item NMI reset on
 	// the only bus outputs: ULA+ data port #FF3B read (the top drives BUS_D, BUF_DIR(1), BUS_NIORQGE while ul_oe)
 	output wire        ul_oe,
 	// and the host ROM block (BUS_NROMOE = 1) in a write into #0000-#3FFF with the Layer 2 write mapping on
@@ -73,6 +74,7 @@ wire [7:0] p7ffd, pff, peff7;
 wire sh_we;
 wire [16:0] sh_addr;
 wire dos, host_reset, pal_we;
+reg nmi_rst;
 wire [11:0] pal_d;
 wire up_we, ulap_on;
 wire [5:0] up_idx;
@@ -84,7 +86,7 @@ wire mw_we, io_we, mw_end;
 wire [15:0] w_a, we_a;
 wire [7:0] w_d, we_d;
 zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nmreq), .bus_niorq(bus_niorq),
-	.bus_nwr(bus_nwr), .bus_nrd(bus_nrd), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset),
+	.bus_nwr(bus_nwr), .bus_nrd(bus_nrd), .bus_nm1(bus_nm1), .bus_nreset(bus_nreset), .vid_rst(nmi_rst),
 	.kb_we(kb_we), .kb_rows(kb_rows), .kb_d(kb_d),
 	.up_we(up_we), .up_idx(up_idx), .up_d(up_d), .ulap_on(ulap_on), .up_reg(up_reg), .up_mode(up_mode),
 	.up_last(up_last),
@@ -104,6 +106,17 @@ osd_menu #(.MS(MS)) u_menu (.clk(clk_sys), .kb_we(kb_we), .kb_rows(kb_rows), .kb
 osd_flash #(.MS(MS)) u_flash (.clk(clk_sys), .ld_done(ld_done), .ld_ok(ld_ok), .ld_set(ld_set),
 	.sv_start(sv_start), .sv_set(set), .sv_busy(sv_busy), .sv_done(sv_done), .sv_ok(sv_ok),
 	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(spi_miso));
+// NMI reset (OSD item, set[25]): host /NMI low for 15 clocks -> one pulse: the video state as after /RESET (#FF,
+// #EFF7, ULA+ mode, Layer 2, palettes), #7FFD and TR-DOS kept
+reg [1:0] nmi_s = 2'b11;
+reg [3:0] nmi_cnt = 4'd0;
+initial nmi_rst = 1'b0;
+always @(posedge clk_sys) begin
+	nmi_s <= {nmi_s[0], bus_nnmi};
+	nmi_rst <= set[25] && !nmi_s[1] && (nmi_cnt == 4'd14);
+	if (nmi_s[1]) nmi_cnt <= 4'd0; else if (nmi_cnt != 4'd15) nmi_cnt <= nmi_cnt + 4'd1;
+end
+wire vid_reset = host_reset || nmi_rst;
 wire opt_pal = (set[1:0] == 2'd0);
 wire opt_timex = (set[1:0] == 2'd1);
 wire opt_m16 = set[2];
@@ -234,7 +247,7 @@ fmix #(.OFF_FR(NF_OFF)) u_fmix (.clk(clk_sys), .t_tick(t_tick), .hpos(hpos), .li
 	.late(fm_late));
 
 // palette: looked up as the renderer writes the line buffer (a change shows from that host T state on)
-zx_palette u_pal (.clk(clk_sys), .rst(host_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
+zx_palette u_pal (.clk(clk_sys), .rst(vid_reset), .we(pal_we), .widx(idx_out), .wd(pal_d), .en(opt_pal),
 	.ridx(lb_wd[9:6]), .rgb(pc1), .ridx2(lb_wd[3:0]), .rgb2(pc2), .ridx3(f_pidx), .rgb3(f_prgb));
 
 // 1024x768: line fetch from the SDRAM into the 1024x768 line buffer; FLASH phase as the renderer (not with FlashColor)
@@ -261,13 +274,13 @@ wire [12:0] l2_fb_data;
 wire [15:0] l2_late;
 wire l2_wmap;
 wire l2_rdy;
-layer2 u_l2 (.clk(clk_sys), .rst(host_reset), .en(locked && !set[23] && !(full && (m512 || f_hires))), .io_we(io_we), .mw_end(mw_end),
+layer2 u_l2 (.clk(clk_sys), .rst(vid_reset), .en(locked && !set[23] && !(full && (m512 || f_hires))), .io_we(io_we), .mw_end(mw_end),
 	.full(full), .f_go(f_go), .f_y(fr_y), .f_half(fr_half), .fb_rdy(l2_rdy), .vis_o(l2_vis_r),
 	.ea(we_a), .ed(we_d), .wa(w_a), .wd(w_d), .wmap_on(l2_wmap), .t_tick(t_tick), .hpos(hpos), .line(line),
 	.sw(l2_sw), .sw_addr(l2_sw_addr), .sw_data(l2_sw_data),
 	.b_rd(l2_brd), .b_addr(l2_baddr), .b_done(l2_bdone), .b_data(l2_bdata),
 	.fb_we(l2_fb_we), .fb_addr(l2_fb_addr), .fb_data(l2_fb_data), .shown(l2_shown), .late(l2_late));
-zx_ulapal u_ulapal (.clk(clk_sys), .rst(host_reset), .we(up_we), .widx(up_idx), .wd(up_d),
+zx_ulapal u_ulapal (.clk(clk_sys), .rst(vid_reset), .we(up_we), .widx(up_idx), .wd(up_d),
 	.ridx(lb_wd[11:6]), .rgb(uc1), .ridx2(lb_wd[5:0]), .rgb2(uc2), .ridx3(up_reg[5:0]), .q3(up_q3));
 
 // ULA+ read back (#FF3B): the selected palette entry / the mode byte / the last data byte; answered only with
@@ -440,7 +453,7 @@ wire [1:0] scl_now = (p_full ? xv[0] : v[0]) ? p_scl : 2'd0;
 wire [7:0] fr = {2{fpt[11:8]}}, fg = {2{fpt[7:4]}}, fbb = {2{fpt[3:0]}};
 wire [23:0] pic = p_full ? {scan(fr, scl_now), scan(fg, scl_now), scan(fbb, scl_now)} :
 	host ? {scan(lr, scl_now), scan(lg, scl_now), scan(lb, scl_now)} : {tr, tg, tb};
-// the OSD window (512 x 240 at 104, 176 of 720x576) centred on 1024x768: coordinates - (152, 96)
+// the OSD window (512 x 288 at 104, 176 of 720x576) centred on 1024x768: coordinates - (152, 96)
 wire [10:0] oxh = xh - 11'd152;
 wire [9:0] oxv = xv - 10'd96;
 wire [9:0] o_h = !p_full ? h : (xh >= 11'd152 && xh < 11'd1176) ? oxh[9:0] : 10'h3FF;

@@ -38,7 +38,7 @@ wire bus_clk_pin = bus_clk ^ glitch;
 reg bus_nint = 1;
 reg [15:0] A = 16'h0000;
 reg [7:0] D = 8'hFF;
-reg nmreq = 1, niorq = 1, nwr = 1, nrd = 1, nm1 = 1, nreset = 1;
+reg nmreq = 1, niorq = 1, nwr = 1, nrd = 1, nm1 = 1, nreset = 1, nnmi = 1;
 
 localparam TTOT = 71680;
 integer tb_t = TTOT - 200, tb_frame = -1, edges = 0;
@@ -307,7 +307,7 @@ zx_core #(.SDRAM_INIT(800), .MS(2160), .FULL_FR(1), .NF_OFF(6)) u_core (.clk_sys
 	.dram_dq(dram_dq), .dram_a(dram_a), .dram_ba(dram_ba), .dram_dqm(dram_dqm), .dram_nras(dram_nras),
 	.dram_ncas(dram_ncas), .dram_nwe(dram_nwe), .bus_clk(bus_clk_pin), .bus_nint(bus_nint),
 	.bus_a(A), .bus_d(Dbus), .bus_nmreq(nmreq), .bus_niorq(niorq), .bus_nwr(nwr), .bus_nrd(nrd), .bus_nm1(nm1),
-	.bus_nreset(nreset), .spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(spi_miso), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
+	.bus_nreset(nreset), .bus_nnmi(nnmi), .spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(spi_miso), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de),
 	.dbg_h(vh), .dbg_v(vv), .dbg_locked(locked));
 
 always @(posedge clk_pix) if (u_core.sync_ev)
@@ -446,17 +446,17 @@ end
 
 // ---------------------------------------------------------------- +mode=100: the OSD
 reg [7:0] ofont [0:767];
-reg [7:0] otext [0:543];
+reg [7:0] otext [0:575];
 initial begin $readmemh("osd_font.hex", ofont); $readmemh("osd_text.hex", otext); end
-reg [63:0] tval [1:14];
+reg [63:0] tval [1:15];
 function [7:0] ochar(input integer row, input integer col);
 	reg [63:0] t;
 	begin
 		ochar = otext[row * 32 + col];
 		t = 64'h2020202020202020;
-		if (row >= 1 && row <= 14 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
-		if (row == 15 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
-		if (row == 15 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
+		if (row >= 1 && row <= 15 && col >= 18 && col < 26) begin t = tval[row]; ochar = t[63 - 8 * (col - 18) -: 8]; end
+		if (row == 16 && col >= 8 && col < 16) begin t = "locked  "; ochar = t[63 - 8 * (col - 8) -: 8]; end
+		if (row == 16 && col >= 23 && col < 31) begin t = "Standard"; ochar = t[63 - 8 * (col - 23) -: 8]; end
 	end
 endfunction
 
@@ -484,12 +484,13 @@ task osd_run;
 		press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_6); press(K_8); press(K_8);    // shift X +2
 		press(K_6); press(K_8);                            // shift Y +1
 		press(K_6); press(K_8);                            // scanlines 25 % -> 50 %
+		press(K_6);                                        // NMI reset (off)
 		press(K_6); press(K_ENT);                          // save
 		while (u_core.sv_st == 2'd1) scan_ms(0.5);
 		$display("osd: sel %0d, settings %h, save state %0d; flash %h %h %h %h %h %h, %0d erases, %0d programs, %0d errors",
 			u_core.sel, u_core.set, u_core.sv_st, u_flash.mem[0], u_flash.mem[1], u_flash.mem[2], u_flash.mem[3],
 			u_flash.mem[4], u_flash.mem[5], u_flash.erases, u_flash.programs, u_flash.errors);
-		if (u_core.sel !== 4'd12) osd_fail("item not Save");
+		if (u_core.sel !== 4'd13) osd_fail("item not Save");
 		if (u_core.set !== 24'h004114) osd_fail("settings not 4114");
 		if (u_core.sv_st !== 2'd2) osd_fail("save not ok");
 		if (u_flash.mem[0] !== 8'h5A || u_flash.mem[1] !== 8'h57 || u_flash.mem[2] !== 8'h14 || u_flash.mem[3] !== 8'h41 ||
@@ -502,17 +503,17 @@ task osd_run;
 		save_ppm("out/f1_m100a.ppm");
 		tval[1] = "Palette "; tval[2] = "On      "; tval[3] = "Off     "; tval[4] = "Colour  "; tval[5] = "Off     ";
 		tval[6] = "Off     "; tval[7] = "Auto    "; tval[8] = "On      "; tval[9] = "On      "; tval[10] = "+2      ";
-		tval[11] = "+1      "; tval[12] = "50%     "; tval[13] = "Saved   "; tval[14] = "        ";
+		tval[11] = "+1      "; tval[12] = "50%     "; tval[13] = "Off     "; tval[14] = "Saved   "; tval[15] = "        ";
 		bad = 0; nchk = 0;
-		for (row = 0; row < 17; row = row + 1)
+		for (row = 0; row < 18; row = row + 1)
 			for (col = 0; col < 32; col = col + 1) begin
 				c8 = ochar(row, col);
 				for (ln2 = 0; ln2 < 8; ln2 = ln2 + 1)
 					for (px = 0; px < 8; px = px + 1) begin
 						bit2 = ofont[(c8 - 8'h20) * 8 + ln2][7 - px];
-						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 13) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
-							bit2 ? ((row >= 15) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
-						if (row == 0 || row == 13 || bit2)
+						want = (row == 0) ? (bit2 ? 24'hFFFFFF : 24'h1040A0) : (row == 14) ? (bit2 ? 24'h000000 : 24'hC0C0C0) :
+							bit2 ? ((row >= 16) ? 24'hA0A0A0 : 24'hFFFFFF) : 24'hxxxxxx;
+						if (row == 0 || row == 14 || bit2)
 							for (yy2 = 0; yy2 < 2; yy2 = yy2 + 1)
 								for (xx = 0; xx < 2; xx = xx + 1) begin
 									got = img[(176 + row * 16 + ln2 * 2 + yy2) * 720 + 104 + col * 16 + px * 2 + xx];
@@ -791,6 +792,18 @@ task ul_run;
 		nreset = 0; repeat (200) @(posedge clk_sys); nreset = 1; repeat (200) @(posedge clk_sys);
 		ul_std_check("/RESET");
 		if (u_core.ulap) osd_fail("ULA+ still on after /RESET");
+		// NMI reset: ULA+ on, #7FFD / #FF / #EFF7 written; /NMI with the item off changes nothing, with it on the
+		// video state goes back (#7FFD kept)
+		io_write(16'hBF3B, 8'h07); io_write(16'hFF3B, 8'h55);
+		io_write(16'hBF3B, 8'h40); io_write(16'hFF3B, 8'h01);
+		io_write(16'h7FFD, 8'h18); io_write(16'h00FF, 8'h02); io_write(16'hEFF7, 8'h01);
+		nnmi = 0; repeat (200) @(posedge clk_sys); nnmi = 1; repeat (200) @(posedge clk_sys);
+		if (!u_core.ulap || u_core.pff !== 8'h02 || u_core.peff7 !== 8'h01) osd_fail("NMI reset while off");
+		u_core.u_menu.set[25] = 1'b1;
+		nnmi = 0; repeat (200) @(posedge clk_sys); nnmi = 1; repeat (200) @(posedge clk_sys);
+		if (u_core.ulap || u_core.pff !== 8'h00 || u_core.peff7 !== 8'h00) osd_fail("NMI reset: modes kept");
+		if (u_core.p7ffd !== 8'h18) osd_fail("NMI reset: #7FFD changed");
+		ul_std_check("NMI");
 		if (errors == 0) $display("PASS"); else $display("FAILED: %0d", errors);
 		$finish;
 	end

@@ -1,6 +1,6 @@
-// OSD window over the picture (clk_pix): 32 x 17 characters of 8x8, every point 2x2, at X0, Y0 (512 x 272).
-// Text: osd_rom (fixed rows) with the value fields filled here: items (rows 1..14) from column 18, the status row
-// 15: INT state from column 8, mode from column 23. Colours: title row white on blue, the chosen item black on
+// OSD window over the picture (clk_pix): 32 x 18 characters of 8x8, every point 2x2, at X0, Y0 (512 x 288).
+// Text: osd_rom (fixed rows) with the value fields filled here: items (rows 1..15) from column 18, the status row
+// 16: INT state from column 8, mode from column 23. Colours: title row white on blue, the chosen item black on
 // grey, the rest white (status / help grey) on the picture darkened to 1/4.
 // Latency: the window is computed for h + 1 (2 clocks of ROMs), so it lines up with the line buffer output
 // (1 clock behind h).
@@ -25,7 +25,7 @@ module osd_draw #(
 wire [9:0] hh = h + 10'd1;
 wire [9:0] dx = hh - X0;
 wire [9:0] dy = v - Y0;
-wire win0 = on && hh >= X0 && hh < X0 + 512 && v >= Y0 && v < Y0 + 272;
+wire win0 = on && hh >= X0 && hh < X0 + 512 && v >= Y0 && v < Y0 + 288;
 wire [4:0] col0 = dx[8:4];
 wire [4:0] row0 = dy[8:4];
 
@@ -74,7 +74,8 @@ always @* begin
 		5'd10: vstr = num(hsh);
 		5'd11: vstr = num(vsh);
 		5'd12: vstr = (scl == 2'd0) ? "Off     " : (scl == 2'd1) ? "25%     " : "50%     ";
-		5'd13: vstr = (sv_st == 2'd1) ? "Busy... " : (sv_st == 2'd2) ? "Saved   " : (sv_st == 2'd3) ? "Error   " :
+		5'd13: vstr = set[25] ? "On      " : "Off     ";
+		5'd14: vstr = (sv_st == 2'd1) ? "Busy... " : (sv_st == 2'd2) ? "Saved   " : (sv_st == 2'd3) ? "Error   " :
 			"        ";
 		default: vstr = "        ";
 	endcase
@@ -100,11 +101,11 @@ endcase
 
 always @* begin
 	code = tq;
-	if (s1_row >= 5'd1 && s1_row <= 5'd14 && s1_col >= 5'd18 && s1_col < 5'd26)
+	if (s1_row >= 5'd1 && s1_row <= 5'd15 && s1_col >= 5'd18 && s1_col < 5'd26)
 		code = ch8(vstr, s1_col - 5'd18);
-	else if (s1_row == 5'd15 && s1_col >= 5'd8 && s1_col < 5'd16)
+	else if (s1_row == 5'd16 && s1_col >= 5'd8 && s1_col < 5'd16)
 		code = ch8(locked ? "locked  " : "no INT  ", s1_col - 5'd8);
-	else if (s1_row == 5'd15 && s1_col >= 5'd23 && s1_col < 5'd31)
+	else if (s1_row == 5'd16 && s1_col >= 5'd23 && s1_col < 5'd31)
 		code = ch8(mstr, s1_col - 5'd23);
 	if (code < 8'h20 || code > 8'h7F) code = 8'h20;
 end
@@ -115,7 +116,7 @@ osd_rom u_rom (.clk(clk), .taddr({row0, col0}), .tq(tq), .faddr({code[6:0], s1_l
 wire pt = fq[3'd7 - s2_px];
 wire title = (s2_row == 5'd0);
 wire chosen = (s2_row == {1'b0, sel} + 5'd1);
-wire grey = (s2_row >= 5'd15);
+wire grey = (s2_row >= 5'd16);
 wire [23:0] dim = {2'b00, pic[23:18], 2'b00, pic[15:10], 2'b00, pic[7:2]};
 always @* begin
 	if (!s2_win)

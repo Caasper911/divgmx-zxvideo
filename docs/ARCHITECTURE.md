@@ -7,7 +7,8 @@ EP4CE10E22C8 (10320 LE, 46 M9K = 414 Кбит, 2 PLL), кварц 50 МГц, SDR
 через два 74ALVC164245 (U3: A12..A15, A0..A3, D0..D7 — направление `BUF_DIR(0)` для адреса / `BUF_DIR(1)` для
 данных; U4: CLK, /MREQ, /IORQ, /RD, /WR, A4..A11, /BUSACK, /M1, /RFSH — `BUF_DIR(0)`). /INT и /NMI шины — только
 вход (74LVC2G34). /INT, /BUSRQ, /WAIT, /RESET на шину — открытый сток (74LVC2G07). /ROMOE, /IORQGE — через
-транзисторы BC846 (1 на выходе FPGA = блокировать ПЗУ / порты хоста). Кнопка NMI (S1) замыкает /NMI шины.
+транзисторы BC846 (1 на выходе FPGA = блокировать ПЗУ / порты хоста). Кнопка NMI (S1) замыкает /NMI шины; карта читает /NMI (`BUF_NNMI`) только для пункта ОСД NMI reset
+(сброс видеорежима и палитр, `zx_core` -> `vid_reset`).
 Схема: [docs/divgmx_sch_rev_a.pdf](divgmx_sch_rev_a.pdf) (копия `DivGMX/divgmx_board/manuals/divgmx_sch_rev_a.pdf` из
 https://github.com/mvvproject/DivGMX). CLK: шина -> R3 27 Ом -> U4 1B1 (74ALVC164245, без гистерезиса; то же
 направление `BUF_DIR(0)`, что у /MREQ, /IORQ, /RD, /WR, /M1, A4..A11) -> пин 49 — отсюда звон на фронтах и фильтр
@@ -96,7 +97,7 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
   стандартные цвета за 64 такта); рисовальщик выдаёт 6-битный элемент
   на точку, `zx_core` берёт цвет из палитры ULA+ (если включена программой и в ОСД) или Pentagon по младшим 4 битам.
 - ОСД (Ф4): `zx_sniff` -> чтения клавиатуры {A15..A8, D4..D0} -> `osd_menu` (clk_sys: матрица, события, пункты,
-  настройки `set[14:0]`) <-> `osd_flash` (SPI по пинам AS в топе: чтение при старте, Save). Настройки
+  настройки `set[31:0]`) <-> `osd_flash` (SPI по пинам AS в топе: чтение при старте, Save). Настройки
   управляют `opt_pal` / `opt_timex` / 16C, событием genlock (Shift Y); в clk_pix через двойной регистр —
   чтение `line_buf` (Shift X, чётность Shift Y), scanlines, `osd_draw` (окно поверх картинки, `osd_rom`:
   текст + шрифт).

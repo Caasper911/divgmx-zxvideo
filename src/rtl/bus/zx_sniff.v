@@ -8,7 +8,7 @@
 // #xxFF (A7..A0 = #FF, not in TR-DOS: the system port of the VG93 there): Timex screen mode (stored always, used
 // when the OSD setting says Timex) and
 // the palette write (Pentagon 4096 without #FF37: always; data ~{R: D1 D6 A9 A14, G: D4 D7 A12 A15,
-// B: D0 D5 A8 A13}, the high bit first); #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET.
+// B: D0 D5 A8 A13}, the high bit first); #EFF7 (full decoding): D0 = Pentagon 16 colours. Cleared by /RESET (and by vid_rst, NMI reset, except #7FFD and TR-DOS).
 // ULA+ (full decoding): #BF3B register (D7..D6 group: 00 palette, 01 mode; D5..D0 entry), #FF3B data: palette
 // entry write (up_we) / mode D0 = palette on (ulap_on). Reads of #FF3B are answered in zx_core / the top (up_reg,
 // up_mode, up_last give the byte).
@@ -30,6 +30,7 @@ module zx_sniff #(
 	input  wire        bus_nrd,
 	input  wire        bus_nm1,
 	input  wire        bus_nreset,
+	input  wire        vid_rst,      // video reset (NMI reset): as /RESET without #7FFD and TR-DOS
 	// video RAM write port: {page 7, offset 13..0}
 	output reg         vram_we = 1'b0,
 	output reg  [14:0] vram_addr = 15'd0,
@@ -147,11 +148,10 @@ always @(posedge clk) begin
 	io_we <= 1'b0;
 	if (strobe) begin w_a <= a2; w_d <= d2; end
 	if (!rst_s[1]) begin if (rst_cnt != 4'd15) rst_cnt <= rst_cnt + 4'd1; end else rst_cnt <= 4'd0;
-	if (reset) begin
-		p7ffd <= 8'd0;
+	if (reset || vid_rst) begin
+		if (reset) begin p7ffd <= 8'd0; dos <= 1'b0; end
 		pff <= 8'd0;
 		peff7 <= 8'd0;
-		dos <= 1'b0;
 		ulap_on <= 1'b0;
 		up_mode <= 8'd0;
 	end

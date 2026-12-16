@@ -94,7 +94,7 @@ wire rnew = (rx1 == 8'h57);
 wire [31:0] rset = {rnew ? rx5 : 8'd0, rx4, rx3, rx2};
 wire signed [4:0] rh = rset[7:3], rv = rset[12:8];
 wire rchk = rnew ? (rx6 == (rx2 ^ rx3 ^ rx4 ^ rx5 ^ 8'hA5)) : (rx1 == 8'h56 && rx5 == (rx2 ^ rx3 ^ rx4 ^ 8'hA5));
-wire rec_ok = rx0 == 8'h5A && rchk && rx4[2:1] != 2'd3 && rset[31:25] == 7'd0 &&
+wire rec_ok = rx0 == 8'h5A && rchk && rx4[2:1] != 2'd3 && rset[31:26] == 6'd0 &&
 	rset[1:0] != 2'd3 && rset[14:13] != 2'd3 && rh >= -5'sd8 && rh <= 5'sd8 && rv >= -5'sd8 && rv <= 5'sd8;
 wire same = rx0 == 8'h5A && rx1 == 8'h57 && rx2 == w2 && rx3 == w3 && rx4 == w4 && rx5 == w5 && rx6 == w6;
 
