@@ -38,8 +38,7 @@ import sys
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROMS = [r"C:/hobby/tools/unreal/rom/48.rom", r"C:/hobby/tools/ZEsarUX/48.rom",
-        r"C:/hobby/karabas-go-core-quadspeccy/src/roms/48.rom"]
+ROMS = [os.environ.get("ZX48ROM", ""), os.path.join(os.path.dirname(os.path.abspath(__file__)), "48.rom")]   # or the path as argument 1
 FRAME_T = 71680
 LINE_T = 224
 PAPER_V = 80                    # the card fetches layer line y at host line PAPER_V + y, T 0

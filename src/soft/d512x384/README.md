@@ -115,7 +115,7 @@ IM 1 и I = #3F возвращаются только при выходе в BAS
 ## Сборка и проверка
 
 ```
-/c/hobby/tools/sjasmplus/sjasmplus --sym=d512x384.sym d512x384.asm
+sjasmplus --sym=d512x384.sym d512x384.asm
 python -I preview.py [путь/к/48.rom]
 ```
 

@@ -1,4 +1,4 @@
-# DivGMX ZX video card. Quartus II 13.0sp1 (quartus_sh in PATH: /d/c/13.0sp1/quartus/bin64).
+# DivGMX ZX video card. Quartus II 13.0sp1 (quartus_sh in PATH).
 #   make        - full compile: output_files/divgmx_zxvideo.sof + .jic (EPCS64 / W25Q64 via JTAG)
 #   make prog   - load the .sof over JTAG (USB-Blaster)
 #   make flash  - write the .jic into the flash over JTAG

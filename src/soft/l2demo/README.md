@@ -83,7 +83,7 @@ HALT — `EI : HALT`), IM 1 и I = #3F возвращаются только п�
 ## Сборка и проверка
 
 ```
-/c/hobby/tools/sjasmplus/sjasmplus --sym=l2demo.sym l2demo.asm
+sjasmplus --sym=l2demo.sym l2demo.asm
 python -I preview.py [путь/к/48.rom]
 ```
 

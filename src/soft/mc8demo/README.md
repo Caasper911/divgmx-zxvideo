@@ -47,7 +47,7 @@
 ## Сборка и проверка
 
 ```
-/c/hobby/tools/sjasmplus/sjasmplus --sym=mc8demo.sym mc8demo.asm
+sjasmplus --sym=mc8demo.sym mc8demo.asm
 python -I preview.py [путь/к/48.rom]
 ```
 

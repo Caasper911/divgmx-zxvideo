@@ -124,10 +124,15 @@ make sim      # тесты iverilog (msys2 ucrt64)
 make kit      # build/divgmx_zxvideo.zip — комплект для прошивки на другом ПК
 ```
 
-Ресурсы: ~6740 LE (65 %), 45 M9K из 46, 91 пин из 92.
+Ресурсы: ~7920 LE (77 %), 46 M9K из 46, 91 пин из 92.
 
 ## Состояние
 
-Фазы Ф0-Ф4л (включая Next Layer 2) сделаны и работают на плате (подробно —
+Фазы Ф0-Ф4п (включая Next Layer 2, noflic смешиванием кадров, NMI reset) сделаны и работают на плате (подробно —
 [docs/PLAN.md](docs/PLAN.md)). Возможные дальше: Layer 2 320x256 / 640x256, Radastan, 384x304 с линейными
 адресами, турбо 7 / 14 МГц.
+
+## Лицензия
+
+MIT (см. [LICENSE](LICENSE)), кроме шрифта ОСД (из ReVerSE-U16) и схемы DivGMX (`docs/divgmx_sch_rev_a.pdf`, из
+mvvproject/DivGMX): их права у авторов.

@@ -25,9 +25,7 @@ host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 
   quartus_pgm -c USB-Blaster -m JTAG "p;.sof" / "pvi;.jic", README.txt, CHECK.txt = what to check on the board).
   Make a fresh kit after every bitstream change. msys make passes no Windows env: the Makefile exports
   LOCALAPPDATA / USERPROFILE / TMP (else python installs a runtime into the cwd).
-- Build: `cd src && make` (quartus_sh --flow compile + quartus_cpf to .jic); `make sim`. iverilog is in
-  /c/msys64/ucrt64/bin (run_sim.sh adds it to PATH). Simulation of a full frame at 108 MHz is slow in iverilog:
+- Build: `cd src && make` (quartus_sh --flow compile + quartus_cpf to .jic); `make sim`. iverilog: msys2 ucrt64 (run_sim.sh finds it). Simulation of a full frame at 108 MHz is slow in iverilog:
   use short frames in unit tests.
-- Reference only (do not copy wholesale, VHDL): ../my_divgmx/divgmx_basic (user's fork: SDRAM controller, DDIO,
-  pins), github mvvproject/DivGMX (original, schematic). 16C format as in ../karabas-go-core-zx3d/src/pentagon128.
-- Shared memory: this project's memory folder is linked to ../karabas-go-notes (commit + push there after changes).
+- Reference only (do not copy wholesale, VHDL): divgmx_basic (the user's local fork: SDRAM controller, DDIO,
+  pins), github mvvproject/DivGMX (original, schematic). 16C format as in the karabas-go Pentagon 128 cores.

@@ -37,8 +37,7 @@ import sys
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROMS = [r"C:/hobby/tools/unreal/rom/48.rom", r"C:/hobby/tools/ZEsarUX/48.rom",
-        r"C:/hobby/karabas-go-core-quadspeccy/src/roms/48.rom"]
+ROMS = [os.environ.get("ZX48ROM", ""), os.path.join(os.path.dirname(os.path.abspath(__file__)), "48.rom")]   # or the path as argument 1
 FRAME_T = 71680
 ALLOWED_ROWS = {0xFD, 0xFB, 0xDF, 0xBF}
 KEYS = {"enter": (0xBF, 0), "q": (0xFB, 0), "a": (0xFD, 0), "p": (0xDF, 0), "w": (0xFB, 1),

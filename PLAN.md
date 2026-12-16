@@ -1,5 +1,5 @@
 ## делаем прошивку видеокарты для платы divgmx
-C:\hobby\my_divgmx\divgmx_basic - одина из моих попыток изменить прошивку
+divgmx_basic (свой форк) - одна из моих попыток изменить прошивку
 https://github.com/mvvproject/DivGMX/tree/master/divgmx_basic - оригинальная прошивка
 
 ## что должна уметь делать
@@ -22,10 +22,8 @@ https://github.com/mvvproject/DivGMX/tree/master/divgmx_basic - оригинал
 - должна слушать порты ввода вывода для определения того какой видеорежим включен и клавиатуру 
 
 ## проект
-- добавь проект в karabas-go-notes
 - структура проекта как в проектах karabas-go
 - прошивка через openocd
-- добавь проект в karabas-go-notes
 
 ## замечания
 - hdmi в оригинальном проекте неидеальный

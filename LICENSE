@@ -1,0 +1,35 @@
+This repository contains code and data under different terms. Each part keeps the terms of its authors.
+
+1. The OSD font and the board schematic
+   ------------------------------------
+   These files are not covered by the MIT license below and no license to them is granted here. Their rights stay
+   with their owners:
+
+   - src/tools/osd_font.bin (and its copies in src/rtl/osd/osd_rom.v, src/sim/osd_font.hex): the 8x8 font of the
+     OSD menu, from ReVerSE-U16 (https://github.com/mvvproject/ReVerSE-U16, u16_tsconf/loader/font.bin), which
+     publishes no license.
+   - docs/divgmx_sch_rev_a.pdf: the DivGMX rev.A schematic, a copy from https://github.com/mvvproject/DivGMX, which
+     publishes no license; kept here as the reference for the board pins and signal paths.
+
+   If you own the rights to one of them and want it removed, open an issue.
+
+2. Everything else - MIT License
+   -----------------------------
+   All other files of this repository (the Verilog sources, the build files, scripts, testbenches, test programs
+   and documentation), and the bitstreams (.sof, .jic) built from them:
+
+   Copyright (c) 2026 the contributors of divgmx-zxvideo
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+   documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+   to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all copies or substantial portions
+   of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+   THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.

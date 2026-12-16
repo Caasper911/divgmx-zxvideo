@@ -5,7 +5,7 @@
 #       -> out/f1_m<N>.png, a few minutes
 set -e
 cd "$(dirname "$0")"
-IV=/c/msys64/ucrt64/bin
+IV=${IV:-$(dirname "$(command -v iverilog 2>/dev/null || echo /c/msys64/ucrt64/bin/iverilog)")}
 WHAT=${1:-all}
 mkdir -p out
 if [ "$WHAT" = f0 ] || [ "$WHAT" = all ]; then
