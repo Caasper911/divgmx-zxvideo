@@ -1,0 +1,11 @@
+{
+  "meta": {
+    "filename": "divgmx.kicad_pro",
+    "version": 1
+  },
+  "sheets": [
+    ["764f6829-99e0-5a50-9afa-95a334b72d49", "Root"],
+    ["4fa0b381-035e-5e3f-a64e-2d57d4a59bf2", "FPGA, SDRAM, ZX bus"],
+    ["c6c142f6-5492-59a1-a239-bdb73e1ffc09", "USB host, HDMI, RTC, microSD, audio, power"]
+  ]
+}

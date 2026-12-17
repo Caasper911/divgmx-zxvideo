@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "divgmx")(type "KiCad")(uri "${KIPRJMOD}/divgmx.kicad_sym")(options "")(descr "DivGMX parts missing in KiCad"))
+)

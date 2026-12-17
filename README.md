@@ -8,7 +8,8 @@
 и при записи; пункт Layer 2 = Off это выключает).
 
 Состояние и план — [docs/PLAN.md](docs/PLAN.md), устройство — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-схема платы — [docs/divgmx_sch_rev_a.pdf](docs/divgmx_sch_rev_a.pdf).
+схема платы — [docs/divgmx_sch_rev_a.pdf](docs/divgmx_sch_rev_a.pdf), она же в KiCad 10 —
+[hw/divgmx_kicad/](hw/divgmx_kicad/) (USB-хост VNC2 помечен необязательным).
 
 ## Возможности
 
@@ -134,5 +135,5 @@ make kit      # build/divgmx_zxvideo.zip — комплект для проши�
 
 ## Лицензия
 
-MIT (см. [LICENSE](LICENSE)), кроме шрифта ОСД (из ReVerSE-U16) и схемы DivGMX (`docs/divgmx_sch_rev_a.pdf`, из
-mvvproject/DivGMX): их права у авторов.
+MIT (см. [LICENSE](LICENSE)), кроме шрифта ОСД (из ReVerSE-U16) и схемы DivGMX (`docs/divgmx_sch_rev_a.pdf` и её
+перерисовка `hw/divgmx_kicad/`, из mvvproject/DivGMX): их права у авторов.

@@ -9,7 +9,9 @@ host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 
   user-facing description (features, OSD keys and items, flashing): update it with every new function (user
   2026-12-13), not only a status line.
 - Layout as karabas-go projects: `src/` = Quartus project (divgmx_zxvideo.qpf/.qsf/.sdc/.cof, Makefile),
-  `src/rtl/` (Verilog), `src/sim/` (iverilog tests, `run_sim.sh`), `src/tools/`.
+  `src/rtl/` (Verilog), `src/sim/` (iverilog tests, `run_sim.sh`), `src/tools/`. `hw/divgmx_kicad/` = the board schematic in KiCad 10,
+  generated from `tools/netlist.py` (hand transcription of the PDF) by `tools/gen_kicad.py`; `tools/check.py` = ERC +
+  netlist vs the table + FPGA pins vs the .qsf. Edit netlist.py and regenerate, not the .kicad_sch.
 - The card must never drive the bus unless a phase says so: BUF_DIR = 00, BUS_NROMOE = 0, BUS_NIORQGE = 0
   (1 there blocks the host ROM / ports), BUS_NINT / NWAIT / NBUSRQ = 1. The one exception (Ф4в, user 2026-12-12):
   an IN of the ULA+ data port #FF3B with ULA+ on in the OSD gets the byte (BUS_D, BUF_DIR(1) = 1,
