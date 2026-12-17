@@ -13,3 +13,4 @@ hw/divgmx_kicad/*.kicad_prl
 hw/divgmx_kicad/*-backups/
 hw/divgmx_kicad/fp-info-cache
 __pycache__/
+hw/divgmx_kicad/.history/

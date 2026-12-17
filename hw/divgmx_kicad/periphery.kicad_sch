@@ -6177,7 +6177,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 72.39 26.67 0)
 			(effects
 				(font
@@ -6493,7 +6493,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 72.39 68.58 0)
 			(effects
 				(font
@@ -6807,7 +6807,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 124.46 25.4 0)
 			(effects
 				(font
@@ -6914,7 +6914,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 124.46 34.29 0)
 			(effects
 				(font
@@ -7021,7 +7021,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 124.46 66.04 0)
 			(effects
 				(font
@@ -7128,7 +7128,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 124.46 74.93 0)
 			(effects
 				(font
@@ -7237,7 +7237,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 93.98 43.18 0)
 			(effects
 				(font
@@ -7401,7 +7401,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 105.41 43.18 0)
 			(effects
 				(font
@@ -7565,7 +7565,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 93.98 83.82 0)
 			(effects
 				(font
@@ -7729,7 +7729,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 105.41 83.82 0)
 			(effects
 				(font
@@ -7893,7 +7893,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 190.5 87.63 0)
 			(effects
 				(font
@@ -8986,7 +8986,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 200.66 25.4 0)
 			(effects
 				(font
@@ -9095,7 +9095,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 185.42 35.56 0)
 			(effects
 				(font
@@ -9259,7 +9259,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 224.79 35.56 0)
 			(effects
 				(font
@@ -9421,7 +9421,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 125.73 91.44 0)
 			(effects
 				(font
@@ -9530,7 +9530,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 115.57 100.33 0)
 			(effects
 				(font
@@ -9694,7 +9694,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 138.43 100.33 0)
 			(effects
 				(font
@@ -9858,7 +9858,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 96.52 107.95 0)
 			(effects
 				(font
@@ -10022,7 +10022,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 104.14 107.95 0)
 			(effects
 				(font
@@ -10186,7 +10186,7 @@
 				(hide yes)
 			)
 		)
-		(property "Optional" "yes: USB host, not needed for the board to work"
+		(property "Optional" "yes: not needed for the board to work"
 			(at 237.49 116.84 0)
 			(effects
 				(font
@@ -13635,7 +13635,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "ed140a0f-4973-58b8-ac68-a354432bc897")
 		(property "Reference" "U11"
 			(at 129.54 177.15 0)
@@ -13683,6 +13683,15 @@
 			)
 		)
 		(property "Package" "SO8_150"
+			(at 139.7 194.31 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Optional" "yes: not needed for the board to work"
 			(at 139.7 194.31 0)
 			(effects
 				(font
@@ -13949,7 +13958,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "2738b735-4144-50a0-81ac-ca05c044b3bb")
 		(property "Reference" "Q1"
 			(at 107.95 179.01 0)
@@ -14003,6 +14012,15 @@
 				(hide yes)
 			)
 		)
+		(property "Optional" "yes: not needed for the board to work"
+			(at 107.95 181.61 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
 		(pin "1"
 			(uuid "b08e08b3-0bb7-540d-a94b-b27a3f86c00e")
 		)
@@ -14047,7 +14065,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "1110d22e-7db6-551e-b447-863befde104b")
 		(property "Reference" "X7"
 			(at 86.36 200.6 0)
@@ -14093,6 +14111,15 @@
 			)
 		)
 		(property "Package" "jumper"
+			(at 86.36 203.2 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Optional" "yes: not needed for the board to work"
 			(at 86.36 203.2 0)
 			(effects
 				(font
@@ -14200,7 +14227,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "dde77d6b-ceb9-5223-ac80-d231d59d7695")
 		(property "Reference" "C12"
 			(at 111.42 206.21 0)
@@ -14248,6 +14275,15 @@
 			)
 		)
 		(property "Package" "C0603"
+			(at 109.22 207.01 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Optional" "yes: not needed for the board to work"
 			(at 109.22 207.01 0)
 			(effects
 				(font
@@ -14355,7 +14391,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "f14c6767-ebb9-5f77-9e2c-99305e32c0a7")
 		(property "Reference" "R41"
 			(at 171.11 180.81 0)
@@ -14403,6 +14439,15 @@
 			)
 		)
 		(property "Package" "R0603"
+			(at 168.91 181.61 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Optional" "yes: not needed for the board to work"
 			(at 168.91 181.61 0)
 			(effects
 				(font
@@ -23485,14 +23530,14 @@
 	)
 	(text "X2: PDF pins 1 = GND, 2 = L, 3 = R (here S, T, R)"
 		(exclude_from_sim no)
-		(at 135.89 168.91 0)
+		(at 135.89 163.83 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left top)
 		)
-		(uuid "9e869e58-a763-57a1-89fc-a194f740efe4")
+		(uuid "618f15c7-f510-58b4-b258-3bb91f5246c2")
 	)
 	(text "X5: PDF SD1 = 9 (GND), SD2 = 10 (SD_NDET), G1..G4 = SH"
 		(exclude_from_sim no)
@@ -23530,14 +23575,37 @@
 	)
 	(text "OPTIONAL: USB host VNC2 (parts DNP, field Optional); not needed for the board to work"
 		(exclude_from_sim no)
-		(at 54.61 11.43 0)
+		(at 54.61 10.16 0)
 		(effects
 			(font
 				(size 1.524 1.524)
 			)
 			(justify left top)
 		)
-		(uuid "8eb7884c-b349-59ed-be33-254a3667f65d")
+		(uuid "a6e76138-0c0c-50bf-bfff-aaf21196fb07")
+	)
+	(rectangle
+		(start 69.85 172.72)
+		(end 179.07 215.9)
+		(stroke
+			(width 0.3)
+			(type dash)
+		)
+		(fill
+			(type none)
+		)
+		(uuid "cbce47d9-3c61-5134-8566-cd2bd4d62be1")
+	)
+	(text "OPTIONAL: RTC DS1338 (parts DNP, field Optional)"
+		(exclude_from_sim no)
+		(at 71.12 173.99 0)
+		(effects
+			(font
+				(size 1.524 1.524)
+			)
+			(justify left top)
+		)
+		(uuid "5ff0d5ee-f868-5ce2-85e9-b261bdaab3fb")
 	)
 	(embedded_fonts no)
 )

@@ -323,18 +323,24 @@ POWER_NETS = {"+5V", "+3V3", "+2V5", "+1V2", "GND"}
 # power nets without a power_out pin on them get a PWR_FLAG (sheet, net)
 PWR_FLAGS = [(3, "+5V"), (3, "GND"), (3, "VNC_VCCPLL"), (3, "RTC_VBAT"), (3, "SD_VDD"), (3, "+5V_POWER")]
 
-# USB host (VNC2) and everything around it: optional, the board works without it (user 2026-12-17).
+# USB host (VNC2) and everything around it, RTC: optional, the board works without it (user 2026-12-17).
 # These parts get DNP + field "Optional" and a dashed frame on sheet 3.
 OPTIONAL = {"U10", "USB1", "USB2", "R4", "R5", "R6", "R7", "C3", "C4", "C5", "C6", "L1", "C10", "C35", "Q2", "C1",
-            "C2", "R39", "R40", "X6"}
-OPTIONAL_FRAME = (3, (150, 25), (755, 352))  # sheet, top-left px, bottom-right px
+            "C2", "R39", "R40", "X6",
+            # RTC DS1338 and its own parts (user 2026-12-17); I2C header X8 stays
+            "U11", "Q1", "X7", "C12", "R41"}
+# sheet, top-left px, bottom-right px, text
+OPTIONAL_FRAMES = [
+    (3, (150, 25), (755, 352), "OPTIONAL: USB host VNC2 (parts DNP, field Optional); not needed for the board to work"),
+    (3, (195, 482), (500, 602), "OPTIONAL: RTC DS1338 (parts DNP, field Optional)"),
+]
 
 # text notes: (sheet, (x, y) px, text)
 NOTES = [
     (2, (420, 765), "X1 not connected: A4 +9V, A5/B5 key, A16, A17, A18 DISROMACC, B4 ROM1OE#,\n"
                     "B15 HALT#, B20 -5V, B22 +12V, B23 ~12V, B28 ROMOFF"),
     (2, (120, 32), "U1: EP3C10E144C8N / EP4CE6 / EP4CE10 / EP3C5 (EQFP144); MSEL = 010 (AS)"),
-    (3, (380, 470), "X2: PDF pins 1 = GND, 2 = L, 3 = R (here S, T, R)"),
+    (3, (380, 455), "X2: PDF pins 1 = GND, 2 = L, 3 = R (here S, T, R)"),
     (3, (880, 520), "X5: PDF SD1 = 9 (GND), SD2 = 10 (SD_NDET), G1..G4 = SH"),
     (3, (560, 760), "Electrolytics: '10mF' / '4.7mF' as in the PDF BOM (= uF)"),
 ]

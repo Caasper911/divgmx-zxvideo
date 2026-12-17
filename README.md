@@ -9,7 +9,7 @@
 
 Состояние и план — [docs/PLAN.md](docs/PLAN.md), устройство — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 схема платы — [docs/divgmx_sch_rev_a.pdf](docs/divgmx_sch_rev_a.pdf), она же в KiCad 10 —
-[hw/divgmx_kicad/](hw/divgmx_kicad/) (USB-хост VNC2 помечен необязательным).
+[hw/divgmx_kicad/](hw/divgmx_kicad/) (USB-хост VNC2 и RTC помечены необязательными).
 
 ## Возможности
 

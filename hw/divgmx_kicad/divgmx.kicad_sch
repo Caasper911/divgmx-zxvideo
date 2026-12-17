@@ -82,16 +82,16 @@
 		)
 		(uuid "dc7faeee-16d8-5b85-b91c-b12889a3315d")
 	)
-	(text "RTC"
+	(text "RTC (optional)"
 		(exclude_from_sim no)
-		(at 41.53 46.32 0)
+		(at 35.48 46.32 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left top)
 		)
-		(uuid "cad9c5e7-cf6c-5a8d-b850-7674dda7aeb6")
+		(uuid "123269ee-bc3b-5543-92e5-edc559574ec6")
 	)
 	(polyline
 		(pts
@@ -579,7 +579,7 @@
 		)
 		(uuid "84dc5a7d-9828-5df6-97af-0883872ae859")
 	)
-	(text "Optional: U10 (VNC2 USB host) with USB1, USB2, X6 and their parts (sheet 3, DNP).\nNets drawn as plain wires in the PDF are labelled here: CLK_R3, DRAM_CKE, FLASH_Q, FLASH_WP_HOLD, IORQGE_DRV, ROMOE_DRV, ROMOE2_JP, USB1_DM/DP, USB1_DM_R/DP_R, USB2_..., VNC_XTIN/XTOUT, VNC_VCCPLL, VNC_VREGOUT, HDMI_*, AUDIO_L/R, RTC_X1/X2, RTC_VBAT, SD_VDD, SD_DAT1"
+	(text "Optional (sheet 3, DNP): U10 (VNC2 USB host) with USB1, USB2, X6 and their parts; U11 (RTC DS1338) with Q1, X7, C12, R41.\nNets drawn as plain wires in the PDF are labelled here: CLK_R3, DRAM_CKE, FLASH_Q, FLASH_WP_HOLD, IORQGE_DRV, ROMOE_DRV, ROMOE2_JP, USB1_DM/DP, USB1_DM_R/DP_R, USB2_..., VNC_XTIN/XTOUT, VNC_VCCPLL, VNC_VREGOUT, HDMI_*, AUDIO_L/R, RTC_X1/X2, RTC_VBAT, SD_VDD, SD_DAT1"
 		(exclude_from_sim no)
 		(at 25.4 135.89 0)
 		(effects
@@ -588,7 +588,7 @@
 			)
 			(justify left top)
 		)
-		(uuid "0d5f5145-e7bc-5d49-9561-f84a7e76d004")
+		(uuid "40278159-e47c-5f03-9d0c-7a6509bc3f6a")
 	)
 	(sheet
 		(at 25.4 157.48)

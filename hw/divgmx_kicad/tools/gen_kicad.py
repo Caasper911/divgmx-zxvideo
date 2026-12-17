@@ -303,7 +303,7 @@ def place_parts(sh, ns):
         props = [("Footprint", p["fp"]), ("Datasheet", ""), ("Description", ""), ("Package", p["pkg"])]
         opt = ref in N.OPTIONAL
         if opt:
-            props.append(("Optional", "yes: USB host, not needed for the board to work"))
+            props.append(("Optional", "yes: not needed for the board to work"))
         # field positions
         if p["sym"] in VERTICAL or p["sym"] in ("Device:D", "Device:Crystal", "Jumper:Jumper_2_Open"):
             if rot in (0, 180) and p["sym"] in VERTICAL or rot in (90, 270) and p["sym"] not in VERTICAL:
@@ -361,12 +361,12 @@ def build_sheet(n, ns):
     for s, pos, t in N.NOTES:
         if s == n:
             sh.text(t, (snap(pos[0] * k), snap(pos[1] * k)))
-    if N.OPTIONAL_FRAME[0] == n:
-        _, a, b = N.OPTIONAL_FRAME
+    for s, a, b, t in N.OPTIONAL_FRAMES:
+        if s != n:
+            continue
         a, b = (snap(a[0] * k), snap(a[1] * k)), (snap(b[0] * k), snap(b[1] * k))
         sh.rect(a, b, "dash", 0.3)
-        sh.text("OPTIONAL: USB host VNC2 (parts DNP, field Optional); not needed for the board to work",
-                (a[0] + 1.27, a[1] + 2.54), 1.524)
+        sh.text(t, (a[0] + 1.27, a[1] + 1.27), 1.524)
     sh.write()
 
 
@@ -388,7 +388,7 @@ def build_root():
 
     # block diagram as on PDF page 1
     box(200, 70, 300, 300, "FPGA")
-    for y, t in ((85, "SDRAM"), (128, "RTC"), (171, "Oscillator"), (214, "SPI FLASH")):
+    for y, t in ((85, "SDRAM"), (128, "RTC (optional)"), (171, "Oscillator"), (214, "SPI FLASH")):
         box(70, y - 15, 170, y + 15, t)
         arrow(170, y, 200)
     for y0, y1, t in ((70, 85, "Audio 2Ch"), (100, 155, "USB Host (optional)"), (170, 185, "JTAG"),
@@ -418,7 +418,8 @@ def build_root():
     col = bom.split("\n\nChips:")
     sh.text(col[0], (snap(780 * k), snap(80 * k)))
     sh.text("Chips:" + col[1], (snap(950 * k), snap(80 * k)))
-    sh.text("Optional: U10 (VNC2 USB host) with USB1, USB2, X6 and their parts (sheet 3, DNP).\n" + N.UNNAMED_NOTE,
+    sh.text("Optional (sheet 3, DNP): U10 (VNC2 USB host) with USB1, USB2, X6 and their parts; "
+            "U11 (RTC DS1338) with Q1, X7, C12, R41.\n" + N.UNNAMED_NOTE,
             (snap(70 * k), snap(380 * k)))
     sheets = []
     for i, n in enumerate((2, 3)):
