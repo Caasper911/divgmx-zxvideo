@@ -14,3 +14,11 @@ hw/divgmx_kicad/*-backups/
 hw/divgmx_kicad/fp-info-cache
 __pycache__/
 hw/divgmx_kicad/.history/
+src/output_m2/
+src/divgmx_zxvideo_m2.qsf
+src/loader/db/
+src/loader/incremental_db/
+src/loader/output_files/
+src/loader/greybox_tmp/
+src/loader/*.qws
+src/loader/build.log
