@@ -34,6 +34,13 @@ loader: $(LOADER)
 $(LOADER): loader/divgmx_loader.qsf loader/divgmx_loader.sdc rtl/boot/divgmx_loader.v rtl/boot/ru_block.v
 	cd loader && quartus_sh --flow compile divgmx_loader
 
+# debug loader: its values on the HDMI, 4 s before every reconfiguration (rtl/boot/divgmx_loader_dbg.v)
+loader-dbg: loader/output_dbg/divgmx_loader_dbg.sof
+loader/output_dbg/divgmx_loader_dbg.sof: loader/divgmx_loader_dbg.qsf loader/divgmx_loader_dbg.sdc $(wildcard rtl/boot/*.v)
+	cd loader && quartus_sh --flow compile divgmx_loader -c divgmx_loader_dbg
+multi-dbg: loader/output_dbg/divgmx_loader_dbg.sof $(OUT)/$(PROJECT).sof $(M2) tools/mkmulti.py
+	python tools/mkmulti.py $(OUT)/multi_dbg/divgmx_multi_dbg.jic $< 1=$(OUT)/$(PROJECT).sof 2=$(M2)
+
 # the card with BOOT_MARK=2 (two white squares in the corner): the second slot of the multi-bitstream test
 M2 = output_m2/$(PROJECT)_m2.sof
 $(PROJECT)_m2.qsf: $(PROJECT).qsf
@@ -88,4 +95,4 @@ kit: $(OUT)/$(PROJECT).jic
 	cd ../build && python -c "import shutil; shutil.make_archive('divgmx_zxvideo', 'zip', '.', 'divgmx_zxvideo')"
 	@echo "$(KIT).zip: copy it to the other PC, unpack, run flash.bat"
 
-.PHONY: all prog flash sim kit clean loader multi multi-kit
+.PHONY: all prog flash sim kit clean loader multi multi-kit loader-dbg multi-dbg

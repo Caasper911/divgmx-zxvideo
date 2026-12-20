@@ -22,3 +22,5 @@ src/loader/output_files/
 src/loader/greybox_tmp/
 src/loader/*.qws
 src/loader/build.log
+src/loader/output_dbg/
+src/loader/build_dbg.log

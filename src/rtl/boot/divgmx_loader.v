@@ -7,7 +7,12 @@
 module divgmx_loader #(
 	parameter [23:0] BADDR = 24'h7E0000,
 	parameter [3:0]  SLOTS = 4'd13,
-	parameter        WAIT = 16'd12500     // 1 ms before the first flash access
+	parameter        WAIT = 16'd12500,    // 1 ms before the first flash access
+	// debug (divgmx_loader_dbg: values on the HDMI): hold DBG_HOLD clocks before the reconfiguration; DBG_AUTO = 1:
+	// the slot of the record always, boot address written as address[23:2] (mode 0), after one failed load as the
+	// whole address (mode 1), two failed loads: stay
+	parameter [27:0] DBG_HOLD = 28'd0,
+	parameter        DBG_AUTO = 0
 ) (
 	input  wire        CLK_50MHZ,
 	input  wire        DATA0,
@@ -20,7 +25,8 @@ module divgmx_loader #(
 	output wire        BUS_NWAIT,
 	output wire        BUS_NBUSRQ,
 	output wire        BUS_NROMOE,
-	output wire        BUS_NIORQGE
+	output wire        BUS_NIORQGE,
+	output wire [159:0] dbg            // 5 rows of 8 hex digits: rec, ba1, ba2, {trig1, trig2, st, mode, slot, 0}, din
 );
 
 assign BUF_DIR = 2'b00;
@@ -46,7 +52,7 @@ ru_block u_ru (.clk(clk), .param(ru_param), .source(ru_src), .rd(ru_rd), .wr(ru_
 	.dout(ru_dout), .busy(ru_busy), .reconfig(ru_cfg));
 
 localparam S_WAIT = 0, S_SPI = 1, S_TRIG1 = 2, S_TRIG2 = 3, S_PICK = 4, S_WDOG = 5, S_ADDR = 6, S_GO = 7,
-	S_RU = 8, S_HALT = 9;
+	S_RU = 8, S_HALT = 9, S_BA1 = 10, S_BA2 = 11;
 
 reg [3:0] st = S_WAIT, st_ret = S_WAIT;
 reg [15:0] t = 16'd0;
@@ -56,11 +62,16 @@ reg [31:0] rec = 32'hFFFFFFFF;
 reg [4:0] trig1 = 5'd0, trig2 = 5'd0;
 reg [3:0] slot = 4'd1;
 reg [3:0] ru_t = 4'd0;
+reg [28:0] ba1 = 29'd0, ba2 = 29'd0;    // boot addresses of the previous two loads (as the block gives them)
+reg mode = 1'b0;
+reg [27:0] hold = 28'd0;
 
 wire [7:0] r0 = rec[31:24], r1 = rec[23:16], r2 = rec[15:8], r3 = rec[7:0];
 wire rec_ok = r0 == 8'h44 && r1 == 8'h42 && r3 == ~r2 && r2[7:4] == 4'd0 && r2[3:0] != 4'd0 && r2[3:0] <= SLOTS;
 wire err1 = |(trig1 & 5'b01110), err2 = |(trig2 & 5'b01110);
 wire [23:0] slot_addr = {1'b0, slot, 19'd0};
+wire [21:0] addr_din = mode ? slot_addr[21:0] : slot_addr[23:2];
+assign dbg = {rec, 3'd0, ba1, 3'd0, ba2, 3'd0, trig1, 3'd0, trig2, st, 3'd0, mode, slot, 4'd0, 10'd0, addr_din};
 
 // a remote update access: start it (rd / wr one clock), wait for busy and its end, go on to st_ret
 task ru_go(input [2:0] p, input [1:0] s, input r, input w, input [21:0] d, input [3:0] ret);
@@ -93,20 +104,35 @@ always @(posedge clk) begin
 		S_TRIG1: ru_go(3'b111, 2'b01, 1'b1, 1'b0, 22'd0, S_TRIG2);
 		S_TRIG2: begin
 			trig1 <= ru_dout[4:0];
-			ru_go(3'b111, 2'b10, 1'b1, 1'b0, 22'd0, S_PICK);
+			ru_go(3'b111, 2'b10, 1'b1, 1'b0, 22'd0, S_BA1);
+		end
+		S_BA1: begin
+			trig2 <= ru_dout[4:0];
+			ru_go(3'b100, 2'b01, 1'b1, 1'b0, 22'd0, S_BA2);
+		end
+		S_BA2: begin
+			ba1 <= ru_dout;
+			ru_go(3'b100, 2'b10, 1'b1, 1'b0, 22'd0, S_PICK);
 		end
 		S_PICK: begin
-			trig2 <= ru_dout[4:0];
-			if (err1 && |(ru_dout[4:0] & 5'b01110))
+			ba2 <= ru_dout;
+			if (err1 && err2)
 				st <= S_HALT;
 			else begin
-				slot <= (rec_ok && !err1) ? r2[3:0] : 4'd1;
+				if (DBG_AUTO) begin
+					slot <= rec_ok ? r2[3:0] : 4'd1;
+					mode <= err1;
+				end else
+					slot <= (rec_ok && !err1) ? r2[3:0] : 4'd1;
 				st <= S_WDOG;
 			end
 		end
 		S_WDOG: ru_go(3'b011, 2'b00, 1'b0, 1'b1, 22'd0, S_ADDR);           // watchdog off
-		S_ADDR: ru_go(3'b100, 2'b00, 1'b0, 1'b1, slot_addr[23:2], S_GO);   // boot address
-		S_GO: ru_cfg <= 1'b1;                                               // held until the FPGA reconfigures
+		S_ADDR: ru_go(3'b100, 2'b00, 1'b0, 1'b1, addr_din, S_GO);          // boot address
+		S_GO: begin                                                         // held until the FPGA reconfigures
+			if (hold != DBG_HOLD) hold <= hold + 28'd1;
+			else ru_cfg <= 1'b1;
+		end
 		S_RU: begin
 			if (ru_t != 4'd15) ru_t <= ru_t + 4'd1;
 			if (ru_t >= 4'd4 && !ru_busy) st <= st_ret;
