@@ -115,8 +115,8 @@ leave:
         ld sp,(saved_sp)
         ret
 
-print:  ld a,(hl)               ; text up to 0
-        or a
+print:  ld a,(hl)               ; text up to #FF (0 is a valid AT argument)
+        cp #FF
         ret z
         rst 16
         inc hl
@@ -130,13 +130,13 @@ txt_menu:
         db "SPACE     back", 13, 13
         db "Slots: see README of the kit", 13
         db "(1 = the card, 2 = the card with", 13
-        db "two white squares in the corner)", 13, 0
+        db "two white squares in the corner)", 13, #FF
 txt_now:
-        db 22,12,0, "Switching to slot ", 0
+        db 22,12,0, "Switching to slot ", #FF
 txt_later:
-        db 22,12,0, "Saved: slot ", 0
+        db 22,12,0, "Saved: slot ", #FF
 txt_later2:
-        db " from the next power-on  ", 0
+        db " from the next power-on", #FF
 
 slot:      db 1
 saved_sp:  dw 0
