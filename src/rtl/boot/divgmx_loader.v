@@ -1,10 +1,10 @@
-// DivGMX loader: the factory configuration in bank 0 of the configuration flash (W25Q64). Reads the boot record
+// DivGMX loader (loader_core; tops: divgmx_loader below, divgmx_loader_dbg): the factory configuration in bank 0 of the configuration flash (W25Q64). Reads the boot record
 // (osd_flash: 44 42 slot ~slot at BADDR) and reconfigures into slot 1..13 at slot * 512 KB (remote update).
 // No record (or a bad one): slot 1. Failed loads (the previous configuration ended by watchdog / nSTATUS / CRC,
 // the FPGA came back here): slot 1; two failed loads in a row: stay here (nothing on the HDMI, the bus released).
 // The bus outputs as the card in idle: BUF_DIR 00, /ROMOE /IORQGE drivers off, /INT /WAIT /BUSRQ released.
 // Everything at 12.5 MHz (CLK_50MHZ / 4): the remote update block wants less than 20 MHz.
-module divgmx_loader #(
+module loader_core #(
 	parameter [23:0] BADDR = 24'h7E0000,
 	parameter [3:0]  SLOTS = 4'd13,
 	parameter        WAIT = 16'd12500,    // 1 ms before the first flash access
@@ -141,4 +141,24 @@ always @(posedge clk) begin
 	endcase
 end
 
+endmodule
+
+// the loader top (no debug outputs)
+module divgmx_loader (
+	input  wire        CLK_50MHZ,
+	input  wire        DATA0,
+	output wire        ASDO,
+	output wire        DCLK,
+	output wire        NCSO,
+	output wire        SD_NCS,
+	output wire [1:0]  BUF_DIR,
+	output wire        BUS_NINT,
+	output wire        BUS_NWAIT,
+	output wire        BUS_NBUSRQ,
+	output wire        BUS_NROMOE,
+	output wire        BUS_NIORQGE
+);
+loader_core u_ld (.CLK_50MHZ(CLK_50MHZ), .DATA0(DATA0), .ASDO(ASDO), .DCLK(DCLK), .NCSO(NCSO), .SD_NCS(SD_NCS),
+	.BUF_DIR(BUF_DIR), .BUS_NINT(BUS_NINT), .BUS_NWAIT(BUS_NWAIT), .BUS_NBUSRQ(BUS_NBUSRQ), .BUS_NROMOE(BUS_NROMOE),
+	.BUS_NIORQGE(BUS_NIORQGE), .dbg());
 endmodule

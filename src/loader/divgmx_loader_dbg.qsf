@@ -48,3 +48,5 @@ set_location_assignment PIN_129 -to TMDS[3]
 set_location_assignment PIN_128 -to TMDS[2]
 set_location_assignment PIN_113 -to TMDS[1]
 set_location_assignment PIN_112 -to TMDS[0]
+
+set_global_assignment -name LAST_QUARTUS_VERSION "13.0 SP1"

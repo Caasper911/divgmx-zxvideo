@@ -64,7 +64,7 @@ wire l_dclk, l_ncs, l_asdo, l_miso;
 wire [1:0] l_dir;
 wire l_nint, l_nwait, l_nbusrq, l_nromoe, l_niorqge, l_sdncs;
 reg ld_rst = 1;   // held: the loader starts when released (each case = a new configuration)
-divgmx_loader #(.WAIT(16'd50)) u_ld (.CLK_50MHZ(clk50 & !ld_rst), .DATA0(l_miso), .ASDO(l_asdo), .DCLK(l_dclk), .NCSO(l_ncs),
+loader_core #(.WAIT(16'd50)) u_ld (.CLK_50MHZ(clk50 & !ld_rst), .DATA0(l_miso), .ASDO(l_asdo), .DCLK(l_dclk), .NCSO(l_ncs),
 	.SD_NCS(l_sdncs), .BUF_DIR(l_dir), .BUS_NINT(l_nint), .BUS_NWAIT(l_nwait), .BUS_NBUSRQ(l_nbusrq),
 	.BUS_NROMOE(l_nromoe), .BUS_NIORQGE(l_niorqge));
 spi_flash_model u_fm2 (.sck(l_dclk), .ncs(l_ncs), .mosi(l_asdo), .miso(l_miso));

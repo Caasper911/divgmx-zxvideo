@@ -115,7 +115,9 @@ osd_flash #(.MS(MS)) u_flash (.clk(clk_sys), .ld_done(ld_done), .ld_ok(ld_ok), .
 // record is in the flash (not if the save failed)
 boot_port u_bport (.clk(clk_sys), .io_we(io_we), .w_a(w_a), .w_d(w_d), .bt_start(bt_start), .bt_slot(bt_slot),
 	.bt_now(bt_now));
-always @(posedge clk_sys) if (bt_done && bt_ok && bt_now) reboot <= 1'b1;
+// (set and cleared: a register that is only ever set is "stuck at VCC" for Quartus, power-up value ignored: the card
+// then reconfigured into the loader right after every load)
+always @(posedge clk_sys) reboot <= (reboot || (bt_done && bt_ok && bt_now)) && !host_reset;
 // NMI reset (OSD item, set[25]): host /NMI low for 15 clocks -> one pulse: the video state as after /RESET (#FF,
 // #EFF7, ULA+ mode, Layer 2, palettes), #7FFD and TR-DOS kept
 reg [1:0] nmi_s = 2'b11;

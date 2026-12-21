@@ -26,7 +26,7 @@ module divgmx_loader_dbg (
 localparam [27:0] HOLD = 28'd50000000;    // 4 s at 12.5 MHz
 
 wire [159:0] dbg;
-divgmx_loader #(.DBG_HOLD(HOLD), .DBG_AUTO(1)) u_ld (.CLK_50MHZ(CLK_50MHZ), .DATA0(DATA0), .ASDO(ASDO), .DCLK(DCLK),
+loader_core #(.DBG_HOLD(HOLD), .DBG_AUTO(1)) u_ld (.CLK_50MHZ(CLK_50MHZ), .DATA0(DATA0), .ASDO(ASDO), .DCLK(DCLK),
 	.NCSO(NCSO), .SD_NCS(SD_NCS), .BUF_DIR(BUF_DIR), .BUS_NINT(BUS_NINT), .BUS_NWAIT(BUS_NWAIT),
 	.BUS_NBUSRQ(BUS_NBUSRQ), .BUS_NROMOE(BUS_NROMOE), .BUS_NIORQGE(BUS_NIORQGE), .dbg(dbg));
 
