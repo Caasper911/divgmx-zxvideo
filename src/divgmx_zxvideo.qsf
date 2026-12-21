@@ -5,6 +5,7 @@ set_global_assignment -name TOP_LEVEL_ENTITY divgmx_zxvideo
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name STRATIX_DEVICE_IO_STANDARD "3.3-V LVTTL"
 set_global_assignment -name USE_CONFIGURATION_DEVICE OFF
+set_global_assignment -name STRATIXIII_UPDATE_MODE REMOTE
 set_global_assignment -name CYCLONEII_RESERVE_NCEO_AFTER_CONFIGURATION "USE AS REGULAR IO"
 set_global_assignment -name RESERVE_DATA0_AFTER_CONFIGURATION "USE AS REGULAR IO"
 set_global_assignment -name RESERVE_DATA1_AFTER_CONFIGURATION "USE AS REGULAR IO"
@@ -14,6 +15,7 @@ set_global_assignment -name RESERVE_ALL_UNUSED_PINS_WEAK_PULLUP "AS INPUT TRI-ST
 set_global_assignment -name CRC_ERROR_OPEN_DRAIN OFF
 set_global_assignment -name CYCLONEII_OPTIMIZATION_TECHNIQUE SPEED
 set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS ON
+set_global_assignment -name SEED 2
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
 set_global_assignment -name VERILOG_MACRO "QUARTUS=1"
@@ -42,6 +44,8 @@ set_global_assignment -name VERILOG_FILE rtl/osd/osd_menu.v
 set_global_assignment -name VERILOG_FILE rtl/osd/osd_rom.v
 set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_ctrl.v
 set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_port.v
+set_global_assignment -name VERILOG_FILE rtl/boot/boot_port.v
+set_global_assignment -name VERILOG_FILE rtl/boot/ru_block.v
 set_global_assignment -name SDC_FILE divgmx_zxvideo.sdc
 
 # Pins (from divgmx_basic; BUS_CLK and BUS_NBUSACK from the original DivGMX repo, schematic rev.A)

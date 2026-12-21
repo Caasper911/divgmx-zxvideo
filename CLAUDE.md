@@ -27,6 +27,10 @@ host's screen over HDMI 720x576, frame-locked to the host INT (Pentagon frame = 
   quartus_pgm -c USB-Blaster -m JTAG "p;.sof" / "pvi;.jic", README.txt, CHECK.txt = what to check on the board).
   Make a fresh kit after every bitstream change. msys make passes no Windows env: the Makefile exports
   LOCALAPPDATA / USERPROFILE / TMP (else python installs a runtime into the cwd).
+- Several bitstreams in the flash (Ф6, user 2026-12-21): loader in bank 0 (`src/loader`, rtl/boot, remote update),
+  slot n at n * 512 KB, boot record at 0x7E0000, OSD settings at 0x7F0000; switch = ZX-UNO #FC3B/#FD3B register #E0.
+  Every slot bitstream needs `STRATIXIII_UPDATE_MODE REMOTE` and the switch port (else the slot sticks until the
+  flash is rewritten). Board rev A: an FPGA reload blocks the host ROM / ports (pull-ups); rev B is safe.
 - Build: `cd src && make` (quartus_sh --flow compile + quartus_cpf to .jic); `make sim`. iverilog: msys2 ucrt64 (run_sim.sh finds it). Simulation of a full frame at 108 MHz is slow in iverilog:
   use short frames in unit tests.
 - Reference only (do not copy wholesale, VHDL): divgmx_basic (the user's local fork: SDRAM controller, DDIO,

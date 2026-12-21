@@ -6,12 +6,16 @@
 //   load (once, START_MS after power-up): 03 + address, 7 bytes -> ld_done, ld_ok, ld_set
 //   save (sv_start): 06; D8 + address (64 KB erase); 05 until WIP = 0; 06; 02 + address + 7 bytes; 05 until
 //   WIP = 0; read back and compare -> sv_done, sv_ok (timeout TIMEOUT_MS on any wait: not ok)
+// Boot record at BADDR (a 4 KB sector of its own 64 KB block, read by the loader in bank 0, see rtl/boot):
+// 44 42 slot ~slot; bt_start (any time, kept until the flash is free) saves it as above with a 4 KB erase (20)
+// -> bt_done, bt_ok
 module osd_flash #(
 	parameter MS         = 108000,
 	parameter START_MS   = 10,
 	parameter TIMEOUT_MS = 4000,
 	parameter DIV        = 4,
-	parameter [23:0] ADDR = 24'h7F0000
+	parameter [23:0] ADDR = 24'h7F0000,
+	parameter [23:0] BADDR = 24'h7E0000
 ) (
 	input  wire        clk,
 	output reg         ld_done = 1'b0,
@@ -22,6 +26,10 @@ module osd_flash #(
 	output wire        sv_busy,
 	output reg         sv_done = 1'b0,
 	output reg         sv_ok = 1'b0,
+	input  wire        bt_start,
+	input  wire [3:0]  bt_slot,
+	output reg         bt_done = 1'b0,
+	output reg         bt_ok = 1'b0,
 	// SPI
 	output reg         spi_clk = 1'b0,
 	output reg         spi_ncs = 1'b1,
@@ -84,7 +92,14 @@ reg [3:0] last = 4'd0;
 reg [7:0] cmd = 8'd0;
 reg poll = 1'b0;                 // status polling frame: 05, then reads until WIP = 0
 reg started = 1'b0;
+reg boot = 1'b0;                 // the operation is the boot record
+reg bt_pend = 1'b0;
+reg [3:0] bslot = 4'd1;
 assign sv_busy = saving;
+wire [23:0] faddr = boot ? BADDR : ADDR;
+wire [7:0] b2 = {4'd0, bslot}, b3 = ~b2;
+wire bsame = rx0 == 8'h44 && rx1 == 8'h42 && rx2 == b2 && rx3 == b3;
+wire [3:0] rec_last = boot ? 4'd7 : 4'd10;
 
 // the record of the settings being saved
 wire [7:0] w2 = sset[7:0], w3 = sset[15:8], w4 = sset[23:16], w5 = sset[31:24];
@@ -102,13 +117,13 @@ wire same = rx0 == 8'h5A && rx1 == 8'h57 && rx2 == w2 && rx3 == w3 && rx4 == w4 
 function [7:0] fbyte(input [3:0] i);
 	case (i)
 		4'd0: fbyte = cmd;
-		4'd1: fbyte = ADDR[23:16];
-		4'd2: fbyte = ADDR[15:8];
-		4'd3: fbyte = ADDR[7:0];
-		4'd4: fbyte = 8'h5A;
-		4'd5: fbyte = 8'h57;
-		4'd6: fbyte = w2;
-		4'd7: fbyte = w3;
+		4'd1: fbyte = faddr[23:16];
+		4'd2: fbyte = faddr[15:8];
+		4'd3: fbyte = faddr[7:0];
+		4'd4: fbyte = boot ? 8'h44 : 8'h5A;
+		4'd5: fbyte = boot ? 8'h42 : 8'h57;
+		4'd6: fbyte = boot ? b2 : w2;
+		4'd7: fbyte = boot ? b3 : w3;
 		4'd8: fbyte = w4;
 		4'd9: fbyte = w5;
 		default: fbyte = w6;
@@ -127,30 +142,37 @@ always @(posedge clk) begin
 	x_go <= 1'b0;
 	ld_done <= 1'b0;
 	sv_done <= 1'b0;
+	bt_done <= 1'b0;
+	if (bt_start) begin bt_pend <= 1'b1; bslot <= bt_slot; end
 	if (ms && t_ms != 13'h1FFF) t_ms <= t_ms + 13'd1;
 	case (st)
 		S_WAIT: if (t_ms == START_MS) frame(S_LOAD, 8'h03, 4'd10, 1'b0);
 		S_IDLE: if (sv_start) begin
-			saving <= 1'b1; sset <= sv_set;
+			saving <= 1'b1; sset <= sv_set; boot <= 1'b0;
+			frame(S_WREN1, 8'h06, 4'd0, 1'b0); st_next <= S_ERASE;
+		end else if (bt_pend && !bt_start) begin
+			saving <= 1'b1; boot <= 1'b1; bt_pend <= 1'b0;
 			frame(S_WREN1, 8'h06, 4'd0, 1'b0); st_next <= S_ERASE;
 		end
 		S_LDONE: begin
 			ld_done <= 1'b1; ld_ok <= rec_ok; ld_set <= rset; st <= S_IDLE;
 		end
 		S_VDONE: begin
-			sv_done <= 1'b1; sv_ok <= same; saving <= 1'b0; st <= S_IDLE;
+			if (boot) begin bt_done <= 1'b1; bt_ok <= bsame; end
+			else begin sv_done <= 1'b1; sv_ok <= same; end
+			saving <= 1'b0; st <= S_IDLE;
 		end
 		S_GAP: begin                                    // CS high between frames
 			gap <= gap + 4'd1;
 			if (gap == 4'd15) begin
 				gap <= 4'd0;
 				case (st_next)
-					S_ERASE:  begin frame(S_ERASE,  8'hD8, 4'd3, 1'b0); st_next <= S_POLL1; end
+					S_ERASE:  begin frame(S_ERASE,  boot ? 8'h20 : 8'hD8, 4'd3, 1'b0); st_next <= S_POLL1; end
 					S_POLL1:  begin frame(S_POLL1,  8'h05, 4'd1, 1'b1); st_next <= S_WREN2; end
 					S_WREN2:  begin frame(S_WREN2,  8'h06, 4'd0, 1'b0); st_next <= S_PROG; end
-					S_PROG:   begin frame(S_PROG,   8'h02, 4'd10, 1'b0); st_next <= S_POLL2; end
+					S_PROG:   begin frame(S_PROG,   8'h02, rec_last, 1'b0); st_next <= S_POLL2; end
 					S_POLL2:  begin frame(S_POLL2,  8'h05, 4'd1, 1'b1); st_next <= S_VERIFY; end
-					default:  begin frame(S_VERIFY, 8'h03, 4'd10, 1'b0); end
+					default:  begin frame(S_VERIFY, 8'h03, rec_last, 1'b0); end
 				endcase
 			end
 		end
@@ -167,7 +189,9 @@ always @(posedge clk) begin
 				if (poll && n != 4'd0 && !x_sh[0]) begin  // WIP = 0
 					spi_ncs <= 1'b1; st <= S_GAP;
 				end else if (poll && t_ms == TIMEOUT_MS) begin
-					spi_ncs <= 1'b1; st <= S_IDLE; saving <= 1'b0; sv_done <= 1'b1; sv_ok <= 1'b0;
+					spi_ncs <= 1'b1; st <= S_IDLE; saving <= 1'b0;
+					if (boot) begin bt_done <= 1'b1; bt_ok <= 1'b0; end
+					else begin sv_done <= 1'b1; sv_ok <= 1'b0; end
 				end else if (!poll && n == last) begin
 					spi_ncs <= 1'b1;
 					st <= (st == S_LOAD) ? S_LDONE : (st == S_VERIFY) ? S_VDONE : S_GAP;

@@ -1,0 +1,17 @@
+BASIC_LEN: EQU 0x00000024
+basic.txt: EQU 0x0000C004
+basic.end: EQU 0x0000C024
+basic: EQU 0x0000C000
+CODE_LEN: EQU 0x000000A9
+code_end: EQU 0x000080A9
+main.ax: EQU 0x00008064
+main.ay: EQU 0x00008062
+main.nxt: EQU 0x00008052
+main.row: EQU 0x00008033
+main.pix: EQU 0x0000801A
+count: EQU 0x000080A4
+from_sna: EQU 0x000080A8
+sna_start: EQU 0x00008007
+main: EQU 0x00008010
+saved_sp: EQU 0x000080A6
+start: EQU 0x00008000

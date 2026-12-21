@@ -132,6 +132,19 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
 
 `bus/zxbus_probe.v` (диагностика Ф0б) в сборку не входит, остаётся для тестов `tb_f0`.
 
+## Несколько прошивок (Ф6)
+
+```
+флэш W25Q64: 0x000000 загрузчик | 0x080000 слот 1 | ... | n*0x80000 слот n (до 13) | 0x7E0000 запись | 0x7F0000 ОСД
+включение -> загрузчик: запись (44 42 слот ~слот) + причины прошлых загрузок -> сторож выкл, адрес слота, reconfig
+карта: OUT #FC3B,#E0 / #FD3B,%101N SSSS -> boot_port -> osd_flash (стирание 4 КБ, запись, проверка)
+       -> N = 1: reboot -> altremote_update reconfig -> загрузчик (адрес задаёт только он)
+```
+
+Блок `altremote_update` (Quartus 13.0: data_in 22 бита = адрес[23:2], data_out 29) — на CLK_50MHZ / 4 (до 20 МГц)
+в обеих прошивках. Во всех прошивках `STRATIXIII_UPDATE_MODE REMOTE`. Неудачная загрузка слота (nSTATUS / CRC /
+сторож) возвращает FPGA в банк 0: загрузчик берёт слот 1, после двух неудач подряд остаётся сам.
+
 ## Файлы
 
 | Файл | Что |
@@ -151,6 +164,11 @@ ZX-BUS ──> bus_sniffer (clk_sys) ──┬─ запись памяти (с�
 | `src/rtl/osd/osd_menu.v`, `osd_flash.v`, `osd_draw.v`, `osd_rom.v` | ОСД: меню, флэш, окно, ПЗУ (генерирует `src/tools/mkosd.py`) |
 | `src/rtl/sdram/sdram_ctrl.v`, `sdram_port.v` | SDRAM: контроллер 54 МГц, порт clk_sys |
 | `src/rtl/bus/zxbus_probe.v` | диагностика шины Ф0б (только тесты) |
+| `src/rtl/boot/boot_port.v` | порт переключения прошивок (ZX-UNO `#FC3B` / `#FD3B`, регистр `#E0`) |
+| `src/rtl/boot/ru_block.v` | обёртка `altremote_update` |
+| `src/rtl/boot/divgmx_loader.v`, `src/loader/` | загрузчик банка 0 (проект Quartus) |
+| `src/tools/mkmulti.py` | `.jic` из загрузчика и слотов |
+| `src/sim/tb_boot.v`, `altremote_update_stub.v` | тест порта, записи во флэш и загрузчика |
 | `src/sim/spi_flash_model.v`, `osd_font.hex`, `osd_text.hex` | модель флэш, шрифт и текст для проверки ОСД |
 | `src/sim/tb_f0.v`, `tb_f1.v`, `run_sim.sh`, `ppm2png.ps1` | тесты iverilog (f0 блоки, f1 система с моделью хоста) |
 | `src/divgmx_zxvideo.qsf/.sdc/.cof`, `Makefile` | проект Quartus |

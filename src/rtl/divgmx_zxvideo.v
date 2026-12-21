@@ -108,6 +108,7 @@ wire hs, vs, de;
 // configuration flash (W25Q64): the AS pins are regular I/O after configuration (qsf RESERVE_* "USE AS REGULAR
 // IO"): settings of the OSD
 wire spi_clk, spi_ncs, spi_mosi;
+wire reboot;
 assign DCLK = spi_clk;
 assign NCSO = spi_ncs;
 assign ASDO = spi_mosi;
@@ -118,12 +119,40 @@ zx_core u_core (
 	.dram_ncas(DRAM_NCAS), .dram_nwe(DRAM_NWE),
 	.bus_clk(BUS_CLK), .bus_nint(BUF_NINT), .bus_a(BUS_A), .bus_d(BUS_D), .bus_nmreq(BUS_NMREQ),
 	.bus_niorq(BUS_NIORQ), .bus_nwr(BUS_NWR), .bus_nrd(BUS_NRD), .bus_nm1(BUS_NM1), .bus_nreset(BUF_NRESET), .bus_nnmi(BUF_NNMI), .ul_oe(ul_oe), .ul_dout(ul_dout), .rom_blk(rom_blk),
-	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(DATA0),
+	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(DATA0), .reboot(reboot),
 	.r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .full(full), .dbg_h(), .dbg_v(), .dbg_locked()
 );
 
+// bitstream switch: reboot (zx_core, the slot is already in the flash) reconfigures the FPGA into the loader in
+// bank 0, which starts the slot (remote update; the block wants less than 20 MHz: CLK_50MHZ / 4)
+reg [1:0] ru_div = 2'd0;
+always @(posedge CLK_50MHZ) ru_div <= ru_div + 2'd1;
+reg [1:0] reboot_s = 2'b00;
+always @(posedge ru_div[1]) reboot_s <= {reboot_s[0], reboot};
+ru_block u_ru (.clk(ru_div[1]), .param(3'd0), .source(2'd0), .rd(1'b0), .wr(1'b0), .din(22'd0), .dout(), .busy(),
+	.reconfig(reboot_s[1]));
+
+// BOOT_MARK = n (test builds for the flash slots, make multi): n white squares in the top left corner of the
+// picture, so the slot that runs can be seen
+`ifdef BOOT_MARK
+reg [10:0] mk_x = 11'd0, mk_y = 11'd0;
+reg mk_de = 1'b0, mk_vs = 1'b1;
+always @(posedge clk_pix) begin
+	mk_de <= de; mk_vs <= vs;
+	mk_x <= de ? mk_x + 11'd1 : 11'd0;
+	if (!vs && mk_vs) mk_y <= 11'd0;
+	else if (!de && mk_de) mk_y <= mk_y + 11'd1;
+end
+wire [10:0] mk_dx = mk_x - 11'd16;
+wire mk_on = de && mk_y >= 11'd16 && mk_y < 11'd48 && mk_x >= 11'd16 && mk_dx[5] == 1'b0 &&
+	mk_dx < 11'd64 * `BOOT_MARK;
+wire [7:0] r_o = mk_on ? 8'hFF : r, g_o = mk_on ? 8'hFF : g, b_o = mk_on ? 8'hFF : b;
+`else
+wire [7:0] r_o = r, g_o = g, b_o = b;
+`endif
+
 dvi_out u_dvi (
-	.clk_pix(clk_pix), .clk_tmds(clk_tmds), .r(r), .g(g), .b(b), .hs(hs), .vs(vs), .de(de), .tmds(TMDS)
+	.clk_pix(clk_pix), .clk_tmds(clk_tmds), .r(r_o), .g(g_o), .b(b_o), .hs(hs), .vs(vs), .de(de), .tmds(TMDS)
 );
 
 endmodule

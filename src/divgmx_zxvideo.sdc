@@ -1,6 +1,9 @@
 # DivGMX ZX video card: timing constraints
 create_clock -period 20.000 -name CLK_50MHZ [get_ports {CLK_50MHZ}]
 derive_pll_clocks
+# remote update block clock (rtl/boot/ru_block.v): CLK_50MHZ / 4, only the reboot level crosses into it
+create_generated_clock -name clk_ru -source [get_ports {CLK_50MHZ}] -divide_by 4 [get_registers {ru_div[1]}]
+set_false_path -to [get_registers {reboot_s[0]}]
 derive_clock_uncertainty
 
 # ZX bus inputs are asynchronous: they are sampled by 2-3 FF synchronisers in clk_sys

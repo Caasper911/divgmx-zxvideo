@@ -39,6 +39,8 @@ module zx_core #(
 	output wire        spi_ncs,
 	output wire        spi_mosi,
 	input  wire        spi_miso,
+	// bitstream switch (rtl/boot): reconfigure into the loader in bank 0 (level, held)
+	output reg         reboot = 1'b0,
 	output reg  [7:0]  r = 8'd0,
 	output reg  [7:0]  g = 8'd0,
 	output reg  [7:0]  b = 8'd0,
@@ -97,6 +99,8 @@ zx_sniff u_sniff (.clk(clk_sys), .bus_a(bus_a), .bus_d(bus_d), .bus_nmreq(bus_nm
 
 // OSD menu and the settings
 wire osd_on, ld_done, ld_ok, sv_start, sv_busy, sv_done, sv_ok;
+wire bt_start, bt_now, bt_done, bt_ok;
+wire [3:0] bt_slot;
 wire [3:0] sel;
 wire [31:0] set, ld_set;
 wire [1:0] sv_st;
@@ -105,7 +109,15 @@ osd_menu #(.MS(MS)) u_menu (.clk(clk_sys), .kb_we(kb_we), .kb_rows(kb_rows), .kb
 	.sv_ok(sv_ok), .osd_on(osd_on), .sel(sel), .set(set), .sv_st(sv_st), .keys());
 osd_flash #(.MS(MS)) u_flash (.clk(clk_sys), .ld_done(ld_done), .ld_ok(ld_ok), .ld_set(ld_set),
 	.sv_start(sv_start), .sv_set(set), .sv_busy(sv_busy), .sv_done(sv_done), .sv_ok(sv_ok),
+	.bt_start(bt_start), .bt_slot(bt_slot), .bt_done(bt_done), .bt_ok(bt_ok),
 	.spi_clk(spi_clk), .spi_ncs(spi_ncs), .spi_mosi(spi_mosi), .spi_miso(spi_miso));
+// bitstream switch: register #E0 of the ZX-UNO ports saves the slot for the loader; "now" reconfigures after the
+// record is in the flash (not if the save failed)
+boot_port u_bport (.clk(clk_sys), .io_we(io_we), .w_a(w_a), .w_d(w_d), .bt_start(bt_start), .bt_slot(bt_slot),
+	.bt_now(bt_now));
+// (set and cleared: a register that is only ever set is "stuck at VCC" for Quartus, power-up value ignored: the card
+// then reconfigured into the loader right after every load)
+always @(posedge clk_sys) reboot <= (reboot || (bt_done && bt_ok && bt_now)) && !host_reset;
 // NMI reset (OSD item, set[25]): host /NMI low for 15 clocks -> one pulse: the video state as after /RESET (#FF,
 // #EFF7, ULA+ mode, Layer 2, palettes), #7FFD and TR-DOS kept
 reg [1:0] nmi_s = 2'b11;

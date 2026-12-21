@@ -4,6 +4,10 @@
 #   make flash  - write the .jic into the flash over JTAG
 #   make sim    - iverilog unit tests (sim/run_sim.sh)
 #   make kit    - ../build/divgmx_zxvideo/ + .zip: .sof / .jic + flash.bat (quartus_pgm) to flash on another Windows PC
+#   make loader - loader/output_files/divgmx_loader.sof: the factory image of bank 0 (remote update, rtl/boot)
+#   make multi  - output_files/multi/divgmx_multi.jic: loader + slot 1 = the card + slot 2 = the card with the
+#                 BOOT_MARK=2 test mark (revision divgmx_zxvideo_m2, made from the .qsf)
+#   make multi-kit - ../build/divgmx_multi/ + .zip
 PROJECT = divgmx_zxvideo
 
 ifneq ($(filter MINGW% MSYS%,$(shell uname -s)),)
@@ -25,6 +29,44 @@ $(OUT)/$(PROJECT).sof: $(PROJECT).qsf $(PROJECT).sdc $(shell find rtl -name '*.v
 $(OUT)/$(PROJECT).jic: $(OUT)/$(PROJECT).sof $(PROJECT).cof
 	quartus_cpf -c $(PROJECT).cof
 
+LOADER = loader/output_files/divgmx_loader.sof
+loader: $(LOADER)
+$(LOADER): loader/divgmx_loader.qsf loader/divgmx_loader.sdc rtl/boot/divgmx_loader.v rtl/boot/ru_block.v
+	cd loader && quartus_sh --flow compile divgmx_loader
+
+# debug loader: its values on the HDMI, 4 s before every reconfiguration (rtl/boot/divgmx_loader_dbg.v)
+loader-dbg: loader/output_dbg/divgmx_loader_dbg.sof
+loader/output_dbg/divgmx_loader_dbg.sof: loader/divgmx_loader_dbg.qsf loader/divgmx_loader_dbg.sdc $(wildcard rtl/boot/*.v)
+	cd loader && quartus_sh --flow compile divgmx_loader -c divgmx_loader_dbg
+multi-dbg: loader/output_dbg/divgmx_loader_dbg.sof $(OUT)/$(PROJECT).sof $(M2) tools/mkmulti.py
+	python tools/mkmulti.py $(OUT)/multi_dbg/divgmx_multi_dbg.jic $< 1=$(OUT)/$(PROJECT).sof 2=$(M2)
+
+# the card with BOOT_MARK=2 (two white squares in the corner): the second slot of the multi-bitstream test
+M2 = output_m2/$(PROJECT)_m2.sof
+$(PROJECT)_m2.qsf: $(PROJECT).qsf
+	sed -e 's/^set_global_assignment -name PROJECT_OUTPUT_DIRECTORY .*/set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_m2/' \
+	    -e 's/^set_global_assignment -name VERILOG_MACRO "QUARTUS=1"/&\nset_global_assignment -name VERILOG_MACRO "BOOT_MARK=2"/' $< > $@
+$(M2): $(PROJECT)_m2.qsf $(PROJECT).sdc $(shell find rtl -name '*.v')
+	quartus_sh --flow compile $(PROJECT) -c $(PROJECT)_m2
+
+MULTI = $(OUT)/multi/divgmx_multi.jic
+multi: $(MULTI)
+$(MULTI): $(LOADER) $(OUT)/$(PROJECT).sof $(M2) tools/mkmulti.py
+	python tools/mkmulti.py $@ $(LOADER) 1=$(OUT)/$(PROJECT).sof 2=$(M2)
+
+MKIT = ../build/divgmx_multi
+multi-kit: $(MULTI)
+	rm -rf $(MKIT) $(MKIT).zip
+	mkdir -p $(MKIT)
+	cp $(MULTI) $(MKIT)/
+	cp $(OUT)/multi/divgmx_multi.map $(MKIT)/
+	cp soft/switch/switch.tap soft/ramtest/ramtest.tap $(MKIT)/
+	python tools/crlf.py tools/multi_flash.bat $(MKIT)/flash.bat
+	python tools/crlf.py tools/multi_readme.txt $(MKIT)/README.txt
+	git log -1 --format='%h %cd' --date=short > $(MKIT)/VERSION.txt
+	cd ../build && python -c "import shutil; shutil.make_archive('divgmx_multi', 'zip', '.', 'divgmx_multi')"
+	@echo "$(MKIT).zip: copy it to the other PC, unpack, run flash.bat"
+
 prog: $(OUT)/$(PROJECT).sof
 	quartus_pgm -c USB-Blaster -m JTAG -o "p;$(OUT)/$(PROJECT).sof"
 
@@ -35,7 +77,8 @@ sim:
 	sh sim/run_sim.sh
 
 clean:
-	rm -rf db incremental_db $(OUT) greybox_tmp *.qws
+	rm -rf db incremental_db $(OUT) output_m2 $(PROJECT)_m2.qsf greybox_tmp *.qws
+	cd loader && rm -rf db incremental_db output_files greybox_tmp *.qws
 
 KIT = ../build/divgmx_zxvideo
 CHECK ?= tools/check_f4.txt
@@ -52,4 +95,4 @@ kit: $(OUT)/$(PROJECT).jic
 	cd ../build && python -c "import shutil; shutil.make_archive('divgmx_zxvideo', 'zip', '.', 'divgmx_zxvideo')"
 	@echo "$(KIT).zip: copy it to the other PC, unpack, run flash.bat"
 
-.PHONY: all prog flash sim kit clean
+.PHONY: all prog flash sim kit clean loader multi multi-kit loader-dbg multi-dbg
